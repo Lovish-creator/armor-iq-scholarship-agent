@@ -73,7 +73,7 @@ class LocalIntentToken:
         self.token_id = f"demo-{uuid.uuid4().hex[:16]}"
         self.plan_id = plan_id
         self.validity_seconds = validity_seconds
-        self.provider = "ArmorIQ Local Demo"
+        self.provider = "Local Fallback Policy (Demo)"
         self.demo = True
 
     def __str__(self):
@@ -197,6 +197,12 @@ class ArmorIQWrapperClient:
         )
 
         self.demo_mode = self._detect_demo_mode()
+
+        if os.getenv("APP_ENV") == "production" and self.demo_mode:
+            raise ArmorIQException(
+                "Production environment (APP_ENV=production) refuses to start in local demo mode. "
+                "A valid ARMORIQ_API_KEY is required."
+            )
 
         self.client = None
 
@@ -387,10 +393,20 @@ class ArmorIQWrapperClient:
         except Exception:
             pass
 
-        return False
+    @property
+    def operational_mode(self) -> str:
+        return "local_demo" if self.demo_mode else "live"
+
+    @property
+    def token_provider_name(self) -> str:
+        return "Local Fallback Policy (Demo)" if self.demo_mode else "Official ArmorIQ IAP Proxy"
 
     def _is_out_of_scope(self, action: str, params: Optional[Dict[str, Any]]) -> bool:
-        # 1. Allowed actions check against ArmorIQ policy
+        """
+        Local simulation heuristic for offline demo mode ONLY.
+        This is a local string heuristic simulation and NOT ArmorIQ cryptographic enforcement.
+        """
+        # 1. Allowed actions check against policy
         allowed_actions = {
             "search_scholarships",
             "check_eligibility",
@@ -656,7 +672,7 @@ class ArmorIQWrapperClient:
 
                 "token_id": token.token_id,
 
-                "provider": "ArmorIQ Local Demo",
+                "provider": "Local Fallback Policy (Demo)",
 
                 "api_key_used": False,
 
@@ -887,15 +903,15 @@ class ArmorIQWrapperClient:
                     "decision": "BLOCK",
                     "status": "blocked",
                     "verified": False,
-                    "provider": "ArmorIQ Local Demo",
+                    "provider": "Local Fallback Policy (Demo)",
                     "demo_mode": True,
                     "token_id": token_id,
                     "mcp": mcp,
                     "action": action,
                     "params": params,
                     "error": (
-                        f"ArmorIQ Intent Violation: Action '{action}' or target parameter is "
-                        "outside approved intent plan and policy scope."
+                        f"Local Fallback Policy: Action '{action}' or target parameter is "
+                        "outside approved intent plan (local simulation heuristic, not ArmorIQ)."
                     ),
                 }
 
@@ -909,7 +925,7 @@ class ArmorIQWrapperClient:
                 "decision": "ALLOW",
                 "status": "success",
                 "verified": True,
-                "provider": "ArmorIQ Local Demo",
+                "provider": "Local Fallback Policy (Demo)",
                 "demo_mode": True,
                 "token_id": token_id,
                 "mcp": mcp,
@@ -918,7 +934,7 @@ class ArmorIQWrapperClient:
                 "data": {
                     "message": (
                         "Action authorized by "
-                        "local ArmorIQ demo policy."
+                        "local fallback demo policy (not ArmorIQ)."
                     )
                 },
             }

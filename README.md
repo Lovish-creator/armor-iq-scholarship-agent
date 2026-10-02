@@ -333,15 +333,43 @@ pytest -v
 
 Expected output:
 ```text
-tests/test_armoriq_governance.py::test_armoriq_plan_capture_and_token_minting PASSED
-tests/test_armoriq_governance.py::test_armoriq_authorized_action_allow PASSED
-tests/test_armoriq_governance.py::test_armoriq_out_of_scope_action_block PASSED
+tests/test_armoriq_governance.py::test_armoriq_plan_capture_and_token_minting_shim PASSED
+tests/test_armoriq_governance.py::test_armoriq_authorized_action_allow_shim PASSED
+tests/test_armoriq_governance.py::test_armoriq_out_of_scope_action_block_shim PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_allows_on_successful_result PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_blocks_on_error_result PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_blocks_on_malformed_result PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_maps_block_exception PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_source_initialization PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_search_and_normalization PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_specific_filter PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_eligibility_evaluation PASSED
+tests/test_buddy4study_adapter.py::test_scholarship_service_multi_source_aggregation PASSED
+tests/test_buddy4study_adapter.py::test_armoriq_governance_blocks_unauthorized_buddy4study_action PASSED
+tests/test_e2e_scenarios.py::test_scenario_1_search_scholarships PASSED
+tests/test_e2e_scenarios.py::test_scenario_2_eligibility_check PASSED
+tests/test_e2e_scenarios.py::test_scenario_3_prepare_application PASSED
+tests/test_e2e_scenarios.py::test_scenario_4_submit_application_authorized PASSED
+tests/test_e2e_scenarios.py::test_scenario_5_out_of_plan_tool_blocked PASSED
+tests/test_e2e_scenarios.py::test_scenario_6_policy_denied_tool PASSED
+tests/test_e2e_scenarios.py::test_scenario_7_invalid_api_key PASSED
+tests/test_fail_open_eligibility.py::test_portal_unavailable_blocks_submission PASSED
+tests/test_live_and_boundary_rules.py::test_unknown_scholarship_returns_404 PASSED
+tests/test_live_and_boundary_rules.py::test_null_criteria_evaluates_to_needs_verification_and_blocks_submit PASSED
+tests/test_live_and_boundary_rules.py::test_evidence_quote_verification_drops_unsubstantiated_fields PASSED
+tests/test_live_and_boundary_rules.py::test_all_frontend_endpoints_exist_and_respond PASSED
+tests/test_live_and_boundary_rules.py::test_document_upload_security_and_path_traversal PASSED
+tests/test_orchestrator_search_to_eligibility.py::test_orchestrator_uses_discovered_scholarship PASSED
+tests/test_orchestrator_security.py::test_denied_submission_is_never_invoked PASSED
 tests/test_scholarships.py::test_scholarship_listing_and_filtering PASSED
 tests/test_scholarships.py::test_student_eligibility_positive PASSED
 tests/test_scholarships.py::test_student_eligibility_state_mismatch PASSED
+tests/test_security_boundary.py::test_tool_refuses_blocked_submission_and_fails_closed PASSED
+tests/test_security_boundary.py::test_tool_fails_closed_when_no_armoriq_client PASSED
 tests/test_security_non_execution.py::test_proof_of_non_execution_when_blocked_by_armoriq PASSED
+tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution PASSED
 
-======================== 7 passed in 1.85s =========================
+======================= 35 passed in 23.53s =======================
 ```
 
 ---
@@ -349,42 +377,53 @@ tests/test_security_non_execution.py::test_proof_of_non_execution_when_blocked_b
 ## 📂 Repository Structure
 
 ```text
-├── Dockerfile                      # Production container spec (Zop.dev deployment)
+├── Dockerfile                      # Production container spec
 ├── README.md                       # Main project overview & quickstart
-├── requirements.txt                # Python dependencies
+├── requirements.txt                # Python dependencies (ddgs, pypdf, armoriq-sdk, beautifulsoup4)
 ├── app/
-│   ├── main.py                     # Main FastAPI server & single-port router
+│   ├── main.py                     # Unified FastAPI server (Port 8000)
 │   ├── mcp_server.py               # FastMCP JSON-RPC protocol server
 │   ├── agent/
 │   │   ├── models.py               # StudentIntent, Plan, & Summary schemas
-│   │   ├── orchestrator.py         # 13-stage workflow executor
-│   │   └── planner.py              # Execution plan generator & Gemini reasoning
+│   │   ├── orchestrator.py         # Governed workflow executor with human approval gate
+│   │   └── planner.py              # Execution plan generator with Gemini 3.8 Flash
 │   ├── armoriq/
-│   │   ├── client.py               # Production ArmorIQ SDK wrapper & crypto verifier
-│   │   ├── errors.py               # Exception hierarchy (IntentMismatch, etc.)
-│   │   └── test_shim.py            # Local development test double
+│   │   ├── client.py               # ArmorIQ SDK wrapper with live vs local demo detection
+│   │   └── errors.py               # Exception hierarchy (IntentMismatch, etc.)
 │   ├── tools/
-│   │   ├── live_web_search.py      # Real-time scholarship search
+│   │   ├── live_web_search.py      # Real-time search with strict quote provenance
 │   │   └── scholarship_tools.py    # FastMCP scholarship tool boundaries
 │   └── scholarship/
-│       ├── models.py               # Domain schemas (Scholarship, Student)
-│       └── service.py              # Scholarship verification service layer
+│       ├── models.py               # Domain schemas (Scholarship, Student, Criterion)
+│       ├── service.py              # Multi-source aggregation & verification layer
+│       └── sources/                # Source adapters (Portal, Buddy4Study)
 ├── mock_portal/
-│   ├── database.py                 # SQLite setup & synthetic dataset
-│   ├── routes.py                   # Mock scholarship portal API & proof endpoints
-│   └── main.py                     # Standalone portal runner
+│   ├── database.py                 # SQLite schema with 3-valued criteria columns
+│   ├── routes.py                   # Portal API, document vault, and 3-valued evaluation
+│   └── uploads/                    # Local storage for verified document PDFs
 ├── frontend/
 │   ├── index.html                  # Responsive dark glassmorphism dashboard
 │   ├── styles.css                  # UI styling & animations
-│   └── app.js                      # Reactive frontend execution client
+│   └── app.js                      # Real API client controller (zero synthetic fallbacks)
 ├── policies/
 │   └── armoriq.yaml                # ArmorIQ security policy definitions
-├── tests/                          # Automated pytest suite
+├── tests/                          # Automated pytest suite (35 tests)
+│   ├── conftest.py                 # Test fixtures & catalogue injection
+│   ├── fixtures/                   # Isolated test doubles (Buddy4Study, Portal)
+│   ├── test_live_and_boundary_rules.py
 │   ├── test_armoriq_governance.py
+│   ├── test_buddy4study_adapter.py
+│   ├── test_e2e_scenarios.py
+│   ├── test_fail_open_eligibility.py
+│   ├── test_orchestrator_search_to_eligibility.py
+│   ├── test_orchestrator_security.py
 │   ├── test_scholarships.py
-│   └── test_security_non_execution.py
+│   ├── test_security_boundary.py
+│   ├── test_security_non_execution.py
+│   └── test_token_generation_failure.py
 └── docs/
     ├── SUBMISSION.md               # Detailed Hackathon Submission Dossier
+    ├── api.md                      # Comprehensive REST API specifications
     ├── architecture.md             # System architecture & threat model
     └── armoriq.md                  # ArmorIQ SDK integration reference
 ```

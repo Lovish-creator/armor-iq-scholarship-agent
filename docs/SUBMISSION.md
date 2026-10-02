@@ -69,9 +69,9 @@ flowchart TD
     classDef allow fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#fff;
     classDef block fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fff;
 
-    S1["Stage 01: Student Intent Intake<br/>(Prompt + Structured Constraints)"]:::intake --> S2["Stage 02: Dynamic Live Web Discovery<br/>(DuckDuckGo / Scheme Scraping)"]:::discovery
+    S1["Stage 01: Student Intent Intake<br/>(Prompt + Structured Constraints)"]:::intake --> S2["Stage 02: Dynamic Live Web Discovery<br/>(ddgs / Scheme Scraping)"]:::discovery
     S2 --> S3["Stage 03: Opportunity Candidate Selection<br/>(State, Field, Income Filtering)"]:::discovery
-    S3 --> S4["Stage 04: Structured Execution Planning<br/>(Deterministic Plan + Gemini 3.6 Flash)"]:::planning
+    S3 --> S4["Stage 04: Structured Execution Planning<br/>(Deterministic Plan + Gemini 3.8 Flash)"]:::planning
     
     S4 --> S5["Stage 05: ArmorIQ IAP Plan Capture<br/>(capture_plan with Model & Goal)"]:::armoriq
     S5 --> S6["Stage 06: Cryptographic Token Minting<br/>(get_intent_token with NIST P-256 Sig)"]:::armoriq
@@ -92,10 +92,10 @@ flowchart TD
 | Stage | Name | Component | Operation & Security Invariant |
 | :---: | :--- | :--- | :--- |
 | **01** | **Student Intent Intake** | Orchestrator (`app/agent/orchestrator.py`) | Ingests `raw_prompt`, student ID, target state (e.g. `Punjab`), scholarship type (e.g. `government`), field (`Engineering`), annual income, and category. |
-| **02** | **Dynamic Live Web Discovery** | Web Search Tool (`app/tools/live_web_search.py`) | Queries live internet data using DuckDuckGo / web search to discover matching active scholarship schemes. Executes *prior* to plan locking so live scheme IDs are bound into the plan. |
+| **02** | **Dynamic Live Web Discovery** | Web Search Tool (`app/tools/live_web_search.py`) | Queries live internet data using `ddgs` / live web search to discover matching active scholarship schemes with strict evidence quotes. Executes *prior* to plan locking so live scheme IDs are bound into the plan. |
 | **03** | **Opportunity Candidate Selection** | Orchestrator Selection Engine | Evaluates discovered schemes against student criteria (state domicile, income threshold, academic branch) and selects the primary eligible scholarship ID (e.g., `SCH-GOV-PB-01`). |
-| **04** | **Structured Execution Planning** | Planner (`app/agent/planner.py`) | Generates a 4-step deterministic `ExecutionPlan` containing goal, constraints, and explicit step parameter mappings. Integrates **Gemini 3.6 Flash** for semantic reasoning. |
-| **05** | **ArmorIQ IAP Plan Capture** | ArmorIQ Client (`app/armoriq/client.py`) | Calls `armoriq.capture_plan(llm="gemini-3.6-flash", prompt=..., plan=...)` to register the model, prompt, and execution graph in the ArmorIQ engine. |
+| **04** | **Structured Execution Planning** | Planner (`app/agent/planner.py`) | Generates a 4-step deterministic `ExecutionPlan` containing goal, constraints, and explicit step parameter mappings. Integrates **Gemini 3.8 Flash** for semantic reasoning. |
+| **05** | **ArmorIQ IAP Plan Capture** | ArmorIQ Client (`app/armoriq/client.py`) | Calls `armoriq.capture_plan(llm="gemini-3.8-flash", prompt=..., plan=...)` to register the model, prompt, and execution graph in the ArmorIQ engine. |
 | **06** | **Cryptographic Token Minting** | ArmorIQ Client | Calls `armoriq.get_intent_token(captured_plan, validity_seconds=300)` to mint a signed token containing plan hashes, public key, and signature with a 300s TTL. |
 | **07** | **Governed Execution Phase** | Orchestrator Workflow Loop | Iterates sequentially through plan steps, enforcing that inputs match the signed plan and passing the cryptographic token to the governance layer. |
 | **08** | **FastMCP Discovery Execution** | FastMCP Tool Layer (`app/tools/scholarship_tools.py`) | Executes `search_scholarships` via FastMCP boundary to confirm portal scheme parameters. |
@@ -385,15 +385,43 @@ pytest -v
 
 Expected test suite output:
 ```text
-tests/test_armoriq_governance.py::test_armoriq_plan_capture_and_token_minting PASSED
-tests/test_armoriq_governance.py::test_armoriq_authorized_action_allow PASSED
-tests/test_armoriq_governance.py::test_armoriq_out_of_scope_action_block PASSED
+tests/test_armoriq_governance.py::test_armoriq_plan_capture_and_token_minting_shim PASSED
+tests/test_armoriq_governance.py::test_armoriq_authorized_action_allow_shim PASSED
+tests/test_armoriq_governance.py::test_armoriq_out_of_scope_action_block_shim PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_allows_on_successful_result PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_blocks_on_error_result PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_blocks_on_malformed_result PASSED
+tests/test_armoriq_invoke_wrapper.py::test_invoke_maps_block_exception PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_source_initialization PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_search_and_normalization PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_specific_filter PASSED
+tests/test_buddy4study_adapter.py::test_buddy4study_eligibility_evaluation PASSED
+tests/test_buddy4study_adapter.py::test_scholarship_service_multi_source_aggregation PASSED
+tests/test_buddy4study_adapter.py::test_armoriq_governance_blocks_unauthorized_buddy4study_action PASSED
+tests/test_e2e_scenarios.py::test_scenario_1_search_scholarships PASSED
+tests/test_e2e_scenarios.py::test_scenario_2_eligibility_check PASSED
+tests/test_e2e_scenarios.py::test_scenario_3_prepare_application PASSED
+tests/test_e2e_scenarios.py::test_scenario_4_submit_application_authorized PASSED
+tests/test_e2e_scenarios.py::test_scenario_5_out_of_plan_tool_blocked PASSED
+tests/test_e2e_scenarios.py::test_scenario_6_policy_denied_tool PASSED
+tests/test_e2e_scenarios.py::test_scenario_7_invalid_api_key PASSED
+tests/test_fail_open_eligibility.py::test_portal_unavailable_blocks_submission PASSED
+tests/test_live_and_boundary_rules.py::test_unknown_scholarship_returns_404 PASSED
+tests/test_live_and_boundary_rules.py::test_null_criteria_evaluates_to_needs_verification_and_blocks_submit PASSED
+tests/test_live_and_boundary_rules.py::test_evidence_quote_verification_drops_unsubstantiated_fields PASSED
+tests/test_live_and_boundary_rules.py::test_all_frontend_endpoints_exist_and_respond PASSED
+tests/test_live_and_boundary_rules.py::test_document_upload_security_and_path_traversal PASSED
+tests/test_orchestrator_search_to_eligibility.py::test_orchestrator_uses_discovered_scholarship PASSED
+tests/test_orchestrator_security.py::test_denied_submission_is_never_invoked PASSED
 tests/test_scholarships.py::test_scholarship_listing_and_filtering PASSED
 tests/test_scholarships.py::test_student_eligibility_positive PASSED
 tests/test_scholarships.py::test_student_eligibility_state_mismatch PASSED
+tests/test_security_boundary.py::test_tool_refuses_blocked_submission_and_fails_closed PASSED
+tests/test_security_boundary.py::test_tool_fails_closed_when_no_armoriq_client PASSED
 tests/test_security_non_execution.py::test_proof_of_non_execution_when_blocked_by_armoriq PASSED
+tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution PASSED
 
-======================== 7 passed in 1.85s =========================
+======================= 35 passed in 23.53s =======================
 ```
 
 ---

@@ -1,6 +1,6 @@
 from app.agent.orchestrator import ScholarshipAgentOrchestrator
 from app.agent.models import StudentIntent
-from app.armoriq.test_shim import FakeArmorIQShim
+from tests.armoriq_test_shim import FakeArmorIQShim
 from app.tools.scholarship_tools import ScholarshipMCPTools
 from app.scholarship.service import ScholarshipService
 import mock_portal.routes as portal_routes

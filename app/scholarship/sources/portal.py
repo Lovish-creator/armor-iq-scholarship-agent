@@ -40,7 +40,9 @@ class PortalScholarshipSource(BaseScholarshipSource):
                 from mock_portal.routes import list_scholarships as local_list
                 items = local_list(scholarship_type, state)
                 for itm in items:
-                    if "source" not in itm:
+                    if itm.get("source_name") == "Buddy4Study" or itm.get("source") == "Buddy4Study":
+                        continue
+                    if "source" not in itm or not itm["source"]:
                         itm["source"] = "National & State Scholarship Portal"
                     results.append(ScholarshipItem(**itm))
                 return results

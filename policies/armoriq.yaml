@@ -2,8 +2,8 @@ version: v1
 
 identity:
   api_key: $ARMORIQ_API_KEY
-  user_id: 5d2ea046-20fd-4605-ad88-cd3a5067dd7f
-  agent_id: eb106a0c-f528-4924-a60c-27be5960ea94
+  user_id: $ARMORIQ_USER_ID
+  agent_id: $ARMORIQ_AGENT_ID
 
 environment: production
 

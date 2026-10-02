@@ -1,5 +1,5 @@
 import pytest
-from app.armoriq.test_shim import FakeArmorIQShim
+from tests.armoriq_test_shim import FakeArmorIQShim
 from app.armoriq.errors import IntentMismatchException
 
 

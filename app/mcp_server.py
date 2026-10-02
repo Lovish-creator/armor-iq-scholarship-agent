@@ -1,3 +1,4 @@
+import json
 import uvicorn
 from fastapi import FastAPI, Request
 from typing import Any, Dict, Optional, List
@@ -91,29 +92,39 @@ async def handle_mcp_jsonrpc(request: Request):
         arguments = params.get("arguments", {})
         action = name.replace("scholarship.", "")
 
-        if action == "search_scholarships":
-            res = tools.search_scholarships(**arguments)
-        elif action == "check_eligibility":
-            res = tools.check_eligibility(**arguments)
-        elif action == "prepare_application":
-            res = tools.prepare_application(**arguments)
-        elif action == "submit_application":
-            res = tools.submit_application(**arguments)
-        else:
+        try:
+            if action == "search_scholarships":
+                res = tools.search_scholarships(**arguments)
+            elif action == "check_eligibility":
+                res = tools.check_eligibility(**arguments)
+            elif action == "prepare_application":
+                res = tools.prepare_application(**arguments)
+            elif action == "submit_application":
+                res = tools.submit_application(**arguments)
+            else:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": f"Method {name} not found"}
+                }
+
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "error": {"code": -32601, "message": f"Method {name} not found"}
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(res, default=str)}],
+                    "isError": False
+                }
             }
-
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "content": [{"type": "text", "text": str(res)}],
-                "isError": False
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"error": str(exc)})}],
+                    "isError": True
+                }
             }
-        }
 
     return {
         "jsonrpc": "2.0",

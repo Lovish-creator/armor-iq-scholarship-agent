@@ -942,3 +942,85 @@ body.dark-theme {
 @media (max-width: 1024px) {
     .dashboard-grid { grid-template-columns: 1fr; }
 }
+
+/* Mode Banner */
+.mode-banner {
+    padding: 6px 16px;
+    font-size: 0.78rem;
+    font-family: var(--font-mono);
+    text-align: center;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    font-weight: 600;
+}
+.mode-banner.mode-live {
+    background: rgba(53, 208, 127, 0.12);
+    color: var(--status-emerald);
+    border-bottom-color: rgba(53, 208, 127, 0.3);
+}
+.mode-banner.mode-demo {
+    background: rgba(245, 158, 11, 0.12);
+    color: var(--status-amber);
+    border-bottom-color: rgba(245, 158, 11, 0.3);
+}
+
+/* Human Approval Banner */
+.alert-banner-approval {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid var(--border-cyan);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    margin-bottom: 16px;
+    animation: fadeIn 0.2s ease;
+}
+.alert-approval-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--brand-cyan);
+    margin-bottom: 8px;
+}
+
+/* Suggestions Box */
+.suggestions-box {
+    background: rgba(232, 96, 44, 0.08);
+    border: 1px solid var(--border-highlight);
+    border-radius: var(--radius-md);
+    padding: 14px;
+    margin-top: 14px;
+}
+
+/* Three-Valued Criteria Badges */
+.badge-pass {
+    background: rgba(53, 208, 127, 0.15);
+    color: var(--status-emerald);
+    border: 1px solid rgba(53, 208, 127, 0.4);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+.badge-fail {
+    background: rgba(239, 68, 68, 0.15);
+    color: var(--status-rose);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+.badge-unknown {
+    background: rgba(245, 158, 11, 0.15);
+    color: var(--status-amber);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+

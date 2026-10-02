@@ -3,5 +3,4 @@
 __all__ = [
     "client",
     "errors",
-    "test_shim",
 ]

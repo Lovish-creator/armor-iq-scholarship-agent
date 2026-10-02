@@ -349,6 +349,12 @@ body.dark-theme {
     </style>
 </head>
 <body class="dark-theme">
+    <!-- ArmorIQ Operational Mode Banner (Dynamically Populated from /api/status) -->
+    <div id="armoriq-mode-banner" class="mode-banner mode-demo">
+        <span class="chip-dot"></span>
+        <span id="armoriq-mode-text">Connecting to ArmorIQ Runtime...</span>
+    </div>
+
     <!-- Top Header -->
     <header class="app-header">
         <div class="brand-badge">
@@ -358,9 +364,9 @@ body.dark-theme {
             <div class="brand-titles">
                 <div class="title-row">
                     <span class="brand-name">ScholarShield</span>
-                    <span class="security-chip">
+                    <span class="security-chip" id="header-guardrails-chip">
                         <span class="chip-dot"></span>
-                        // ARMORIQ GUARDRAILS ACTIVE
+                        <span id="header-guardrails-text">// ARMORIQ PROTECTED</span>
                     </span>
                 </div>
                 <span class="brand-sub">Intent-Governed Autonomous Scholarship Agent</span>
@@ -395,10 +401,10 @@ body.dark-theme {
         <!-- Right User Profile Badge -->
         <div class="header-right">
             <div class="user-profile-badge" onclick="switchTab('profile')">
-                <div class="avatar-ring">GS</div>
+                <div class="avatar-ring" id="header-avatar">--</div>
                 <div class="user-meta">
-                    <span class="user-name" id="header-user-name">Gurpreet Singh</span>
-                    <span class="user-role">Student (Punjab)</span>
+                    <span class="user-name" id="header-user-name">Guest Student</span>
+                    <span class="user-role" id="header-user-role">Click to set profile</span>
                 </div>
             </div>
         </div>
@@ -421,16 +427,16 @@ body.dark-theme {
                         <span class="security-chip" style="font-size:0.65rem;">LIVE GOVERNANCE FABRIC</span>
                     </div>
                     <div class="fabric-sub">
-                        Cryptographic binding between Student Intent · Gemini 3.6 · ArmorIQ Policy Sentry · FastMCP Tools
+                        Cryptographic binding between Student Intent · Gemini · ArmorIQ Policy Sentry · FastMCP Tools
                     </div>
                 </div>
                 <div class="fabric-stats">
                     <div class="stat-pill">
                         <span class="chip-dot"></span>
-                        <span>CSRG Token: <strong class="text-indigo" id="canvas-token-status">Active (NIST P-256)</strong></span>
+                        <span>CSRG Token: <strong class="text-indigo" id="canvas-token-status">None (Awaiting Workflow)</strong></span>
                     </div>
                     <div class="stat-pill">
-                        <span>Merkle Root: <strong class="text-cyan">c1795523a262...</strong></span>
+                        <span>Merkle Root: <strong class="text-cyan" id="canvas-merkle-status">Awaiting Plan</strong></span>
                     </div>
                 </div>
             </div>
@@ -453,16 +459,16 @@ body.dark-theme {
                     <div class="preferences-box">
                         <div class="box-heading">// AUTHORIZED SEARCH SCOPE</div>
                         <p class="active-prompt-text" id="dash-active-prompt">
-                            "Find government engineering scholarships in Punjab I am eligible for and apply."
+                            "Please configure your student profile and scholarship preferences to start discovery."
                         </p>
                         <div class="criteria-pills-row">
                             <div class="pill-item">
                                 <span class="pill-label">State:</span>
-                                <span class="pill-val" id="dash-target-state">Punjab</span>
+                                <span class="pill-val" id="dash-target-state">Not Set</span>
                             </div>
                             <div class="pill-item">
                                 <span class="pill-label">Field:</span>
-                                <span class="pill-val" id="dash-target-field">Engineering</span>
+                                <span class="pill-val" id="dash-target-field">Not Set</span>
                             </div>
                             <div class="pill-item">
                                 <span class="pill-label">Type:</span>
@@ -470,36 +476,38 @@ body.dark-theme {
                             </div>
                             <div class="pill-item">
                                 <span class="pill-label">Income Limit:</span>
-                                <span class="pill-val" id="dash-target-income">₹4,50,000</span>
+                                <span class="pill-val" id="dash-target-income">Not Set</span>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Safety Demonstration Toggles -->
-                    <div class="testing-panel">
-                        <div class="box-heading">// INTERACTIVE DEFENSE SIMULATION</div>
-                        
-                        <div class="test-item">
-                            <input type="checkbox" id="dash-sim-drift" class="test-toggle">
-                            <div class="test-texts">
-                                <label for="dash-sim-drift" class="test-title text-indigo">
-                                    Simulate Attack / Scope Drift (Watch ArmorIQ Block)
-                                </label>
-                                <span class="test-desc">
-                                    The agent attempts to apply for an unauthorized private grant. ArmorIQ will intercept and block the action before database write.
-                                </span>
+                    <!-- Safety Demonstration Toggles (Hidden by default, exposed only if test_harness is enabled in status) -->
+                    <div id="test-harness-panel" class="hidden">
+                        <div class="testing-panel">
+                            <div class="box-heading">// INTERACTIVE TEST HARNESS SIMULATION</div>
+                            
+                            <div class="test-item">
+                                <input type="checkbox" id="dash-sim-drift" class="test-toggle">
+                                <div class="test-texts">
+                                    <label for="dash-sim-drift" class="test-title text-indigo">
+                                        Simulate Attack / Scope Drift (Watch ArmorIQ Block)
+                                    </label>
+                                    <span class="test-desc">
+                                        The agent attempts to apply for an unauthorized private grant. ArmorIQ will intercept and block the action before execution.
+                                    </span>
+                                </div>
                             </div>
-                        </div>
 
-                        <div class="test-item">
-                            <input type="checkbox" id="dash-sim-missing-doc" class="test-toggle">
-                            <div class="test-texts">
-                                <label for="dash-sim-missing-doc" class="test-title text-cyan">
-                                    Simulate Missing Document Requirement
-                                </label>
-                                <span class="test-desc">
-                                    The portal requires an Income Certificate PDF before submission can proceed.
-                                </span>
+                            <div class="test-item">
+                                <input type="checkbox" id="dash-sim-missing-doc" class="test-toggle">
+                                <div class="test-texts">
+                                    <label for="dash-sim-missing-doc" class="test-title text-cyan">
+                                        Simulate Missing Document Requirement
+                                    </label>
+                                    <span class="test-desc">
+                                        The portal requires an Income Certificate PDF before submission can proceed.
+                                    </span>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -512,6 +520,23 @@ body.dark-theme {
 
                 <!-- Right: Live Progress & Safety Interceptions -->
                 <div class="glass-card">
+                    <!-- Human Approval Alert Banner (Awaiting Human Approval) -->
+                    <div class="alert-banner-approval hidden" id="dash-approval-alert">
+                        <div class="alert-approval-head">
+                            <span>🛡️</span>
+                            <span>Human Approval Required Before Application Submission</span>
+                        </div>
+                        <div class="alert-body">
+                            <p style="margin-bottom:8px;">The agent has drafted an application for: <strong id="approval-sch-name" class="text-indigo">Scholarship</strong>.</p>
+                            <div id="approval-draft-details" class="font-mono text-muted" style="background:rgba(0,0,0,0.3); padding:8px; border-radius:6px; font-size:0.8rem; margin-bottom:12px;"></div>
+                            <p style="font-size:0.85rem; margin-bottom:12px; color:var(--text-secondary);">In accordance with fail-closed security rules, the agent cannot submit without explicit student approval.</p>
+                            <div style="display:flex; gap:10px;">
+                                <button class="btn-primary-sm" id="btn-approve-submit" onclick="approveCurrentApplication()">✓ Approve &amp; Submit Application</button>
+                                <button class="btn-outline" style="font-size:0.8rem; padding:6px 14px;" onclick="rejectCurrentApplication()">✕ Cancel</button>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Block Alert Banner (Hidden by default) -->
                     <div class="alert-banner-block hidden" id="dash-security-alert">
                         <div class="alert-head">
@@ -519,8 +544,8 @@ body.dark-theme {
                             <span>Action Blocked by ArmorIQ Guardrails</span>
                         </div>
                         <div class="alert-body">
-                            The AI agent attempted to submit an unauthorized private scholarship (<code>SCH-PRV-GLOBAL-03</code>). 
-                            <strong>ArmorIQ intercepted the request</strong> and blocked it before submission. Zero unauthorized applications were made!
+                            The AI agent attempted: <code id="sec-alert-action">submit_application</code> to <code id="sec-alert-target">unauthorized target</code>.<br>
+                            <strong>ArmorIQ intercepted the request</strong>: <span id="sec-alert-reason">Target action violates signed intent policy.</span>
                             <div class="font-mono text-emerald mt-2">🔒 Proof of Non-Execution: Total submissions == 0</div>
                         </div>
                     </div>
@@ -651,15 +676,7 @@ body.dark-theme {
 
                 <div class="glass-card">
                     <h3 class="card-title mb-3">Cryptographic Intent Binding</h3>
-                    <pre style="background:rgba(0,0,0,0.5); padding:16px; border-radius:8px; font-size:0.82rem; color:#CBD5E1; line-height:1.6;" class="font-mono">{
-  "intent_token": "ak_csrg_b3967e9aaad",
-  "issuer": "https://api.armoriq.ai",
-  "subject": "student-demo-001",
-  "algorithm": "ES256 (NIST P-256)",
-  "merkle_root": "c1795523a262c9b27dc542f32c6b8a16",
-  "ttl_seconds": 300,
-  "enforcement": "zero_trust"
-}</pre>
+                    <pre id="cryptographic-intent-display" style="background:rgba(0,0,0,0.5); padding:16px; border-radius:8px; font-size:0.82rem; color:#CBD5E1; line-height:1.6;" class="font-mono">// No active intent token captured yet. Run workflow to capture plan and mint token.</pre>
                 </div>
             </div>
         </section>
@@ -686,10 +703,7 @@ body.dark-theme {
                     </div>
                 </div>
                 <div id="llm-thought-stream" style="background:rgba(0,0,0,0.5); padding:16px; border-radius:8px; font-size:0.85rem; color:#CBD5E1; line-height:1.6;" class="font-mono">
-[Gemini 3.6 Flash] Loaded student profile: Gurpreet Singh, B.Tech CS, Punjab.
-[Plan Capture] Canonical plan captured with SHA-256 Merkle root (c1795523a262c9b27dc...).
-[ArmorIQ Policy] OPA zero-trust policy applied to FastMCP server 'scholarship'.
-[Completed Steps] 4 consequential tools authorized with NIST P-256 signatures.
+// System ready. Awaiting student query...
                 </div>
             </div>
         </section>
@@ -766,23 +780,26 @@ body.dark-theme {
                         <div class="form-row-2 mb-3">
                             <div class="form-field">
                                 <label>Full Name</label>
-                                <input type="text" id="prof-name" class="text-input" value="Gurpreet Singh" required>
+                                <input type="text" id="prof-name" class="text-input" placeholder="e.g. Priyanshu Sharma" required>
                             </div>
                             <div class="form-field">
                                 <label>Course / Degree</label>
-                                <input type="text" id="prof-edu" class="text-input" value="B.Tech Computer Science" required>
+                                <input type="text" id="prof-edu" class="text-input" placeholder="e.g. B.Tech Computer Science" required>
                             </div>
                             <div class="form-field">
                                 <label>Home State</label>
                                 <select id="prof-state" class="select-input">
-                                    <option value="Punjab" selected>Punjab</option>
+                                    <option value="" disabled selected>Select State</option>
+                                    <option value="Punjab">Punjab</option>
+                                    <option value="Maharashtra">Maharashtra</option>
                                     <option value="Delhi">Delhi</option>
+                                    <option value="Karnataka">Karnataka</option>
                                     <option value="All India">All India</option>
                                 </select>
                             </div>
                             <div class="form-field">
                                 <label>Annual Family Income (₹)</label>
-                                <input type="number" id="prof-income" class="text-input" value="450000" required>
+                                <input type="number" id="prof-income" class="text-input" placeholder="e.g. 350000" required>
                             </div>
                         </div>
                         <button type="submit" class="btn-primary">
@@ -800,19 +817,32 @@ body.dark-theme {
                                 <label>Certificate Type</label>
                                 <select id="upload-doc-type" class="select-input">
                                     <option value="income_certificate">Income Certificate (PDF)</option>
-                                    <option value="domicile_certificate">Domicile Proof (PDF)</option>
-                                    <option value="marksheet">Marksheet (PDF)</option>
+                                    <option value="domicile_proof">Domicile Proof (PDF)</option>
+                                    <option value="marksheet_12th">Marksheet (PDF)</option>
+                                    <option value="bonafide_certificate">Bonafide Certificate (PDF)</option>
                                 </select>
                             </div>
                             <div class="form-field">
-                                <label>Select File (PDF / Image)</label>
-                                <input type="file" id="upload-doc-file" class="text-input" accept=".pdf,.png,.jpg,.jpeg" required>
+                                <label>Select File (PDF only)</label>
+                                <input type="file" id="upload-doc-file" class="text-input" accept=".pdf" required>
                             </div>
                         </div>
                         <button type="submit" class="btn-secondary btn-block">
                             📤 Upload Certificate
                         </button>
                     </form>
+
+                    <!-- Uploaded Suggestions Review Box (Human Verification) -->
+                    <div id="upload-suggestions-box" class="suggestions-box hidden">
+                        <div class="box-heading text-indigo">// EXTRACTED DOCUMENT METADATA (CONFIRMATION REQUIRED)</div>
+                        <p style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:8px;">
+                            OCR parser extracted suggested profile updates from your document. Please verify before applying:
+                        </p>
+                        <div id="upload-suggestions-list" class="font-mono text-cyan" style="font-size:0.8rem; margin-bottom:10px;"></div>
+                        <button type="button" class="btn-primary-sm" onclick="applyUploadedSuggestions()">
+                            ✓ Confirm &amp; Apply to Profile
+                        </button>
+                    </div>
                 </div>
             </div>
         </section>
@@ -836,28 +866,31 @@ body.dark-theme {
                 <div class="form-row-2 mb-3">
                     <div class="form-field">
                         <label>Student Name</label>
-                        <input type="text" id="modal-name" class="text-input" value="Gurpreet Singh" required>
+                        <input type="text" id="modal-name" class="text-input" placeholder="e.g. Priyanshu Sharma" required>
                     </div>
                     <div class="form-field">
                         <label>Course / Degree</label>
-                        <input type="text" id="modal-edu" class="text-input" value="B.Tech Computer Science" required>
+                        <input type="text" id="modal-edu" class="text-input" placeholder="e.g. B.Tech Computer Science" required>
                     </div>
                     <div class="form-field">
                         <label>Home State</label>
                         <select id="modal-state" class="select-input">
-                            <option value="Punjab" selected>Punjab</option>
+                            <option value="" disabled selected>Select State</option>
+                            <option value="Punjab">Punjab</option>
+                            <option value="Maharashtra">Maharashtra</option>
                             <option value="Delhi">Delhi</option>
+                            <option value="Karnataka">Karnataka</option>
                             <option value="All India">All India</option>
                         </select>
                     </div>
                     <div class="form-field">
                         <label>Annual Income (₹)</label>
-                        <input type="number" id="modal-income" class="text-input" value="450000" required>
+                        <input type="number" id="modal-income" class="text-input" placeholder="e.g. 350000" required>
                     </div>
                 </div>
                 <div class="form-field mb-4">
                     <label>What would you like the agent to find?</label>
-                    <textarea id="modal-prompt" rows="3" class="text-input" style="width:100%;">Find government engineering scholarships in Punjab I am eligible for and apply.</textarea>
+                    <textarea id="modal-prompt" rows="3" class="text-input" style="width:100%;" placeholder="Find government engineering scholarships I am eligible for and apply."></textarea>
                 </div>
                 <div class="modal-footer-row">
                     <button type="button" class="btn-secondary" onclick="closeOrderModal()">Cancel</button>

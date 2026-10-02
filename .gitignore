@@ -12,9 +12,10 @@ htmlcov/
 .idea/
 .DS_Store
 
-uploads/*
-!uploads/.gitkeep
+**/uploads/*
+!**/uploads/.gitkeep
 
 *.db
 *.sqlite
 *.sqlite3
+.agents/

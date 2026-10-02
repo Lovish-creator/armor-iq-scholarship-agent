@@ -51,7 +51,12 @@ def test_orchestrator_uses_discovered_scholarship():
     orchestrator = ScholarshipAgentOrchestrator(armoriq_client=arm, tools=tools)
     orchestrator.web_search_tool = StubSearchTool()
 
-    intent = StudentIntent(intent_id="i1", raw_prompt="Find scholarships", target_state="Punjab")
+    intent = StudentIntent(
+        intent_id="i1",
+        raw_prompt="Find scholarships",
+        target_state="Punjab",
+        requires_human_approval_before_submit=False,
+    )
 
     # Run workflow — expect orchestrator to pick SCH-LIVE-999 from discovery
     res = orchestrator.run_agent_workflow(intent=intent, simulate_out_of_scope_violation=False)

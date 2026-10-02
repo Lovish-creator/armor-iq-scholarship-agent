@@ -18,6 +18,7 @@ class AgentPlanner:
             os.getenv("GEMINI_API_KEY")
             or os.getenv("GOOGLE_API_KEY")
         )
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
 
     def create_execution_plan(
         self,
@@ -27,32 +28,13 @@ class AgentPlanner:
         scholarship_type: Optional[str] = None,
         scholarship_state: Optional[str] = None,
     ) -> ExecutionPlan:
-
         """
-        Create the FINAL execution plan.
-
-        IMPORTANT:
-        scholarship_id must be selected BEFORE this plan is
-        captured by ArmorIQ.
-
-        After ArmorIQ signs this plan, the orchestrator must
-        execute these exact inputs without changing them.
+        Creates deterministic execution plan.
+        Never invents fake scholarship IDs.
         """
-
-        final_scholarship_id = (
-            scholarship_id
-            or f"SCH-GOV-{intent.target_state[:2].upper()}-01"
-        )
-
-        final_scholarship_type = (
-            scholarship_type
-            or intent.scholarship_type
-        )
-
-        final_state = (
-            scholarship_state
-            or intent.target_state
-        )
+        final_scholarship_id = scholarship_id or ""
+        final_scholarship_type = scholarship_type or intent.scholarship_type
+        final_state = scholarship_state or intent.target_state or ""
 
         constraints = {
             "scholarship_type": final_scholarship_type,
@@ -63,30 +45,12 @@ class AgentPlanner:
 
         gemini_reasoning_text = None
 
-        # =====================================================
-        # GEMINI REASONING
-        # =====================================================
-
-                # =====================================================
-        # OPTIONAL GEMINI REASONING
-        # =====================================================
-        #
-        # Gemini is NOT required for execution.
-        # The actual ExecutionPlan below is deterministic.
-        # If Gemini fails, the plan remains valid.
-        #
-
         if self.gemini_key:
             try:
                 from google import genai
-
-                client = genai.Client(
-                    api_key=self.gemini_key
-                )
-
+                client = genai.Client(api_key=self.gemini_key)
                 reasoning_prompt = (
-                    "Analyze this scholarship request and briefly "
-                    "explain the authorized workflow.\n\n"
+                    "Analyze this scholarship request and briefly explain the authorized workflow.\n\n"
                     f"Student: {intent.user_name}\n"
                     f"State: {final_state}\n"
                     f"Field: {intent.target_field}\n"
@@ -94,90 +58,45 @@ class AgentPlanner:
                     f"Scholarship ID: {final_scholarship_id}\n"
                     f"User request: {intent.raw_prompt}\n"
                 )
-
                 response = client.models.generate_content(
-                    model="gemini-3.6-flash",
+                    model=self.gemini_model,
                     contents=reasoning_prompt,
                 )
-
                 if response and response.text:
                     gemini_reasoning_text = response.text
                     logger.info("Gemini reasoning generated.")
-
             except Exception as exc:
-                logger.warning(
-                    "Gemini unavailable. "
-                    "Continuing with deterministic ArmorIQ plan: %s",
-                    exc,
-                )
-
-                gemini_reasoning_text = (
-                    "Gemini unavailable. "
-                    "Execution plan generated deterministically."
-                )
-
+                logger.warning(f"Gemini reasoning note: {exc}")
+                gemini_reasoning_text = "Execution plan generated deterministically."
         else:
-            logger.info(
-                "No Gemini API key configured. "
-                "Using deterministic execution plan."
-            )
-
-            gemini_reasoning_text = (
-                "Gemini disabled. "
-                "Execution plan generated deterministically."
-            )
-        # =====================================================
-        # STEP 1 — SEARCH
-        # =====================================================
+            gemini_reasoning_text = "Execution plan generated deterministically."
 
         steps = [
-
             PlanStep(
                 step_id=1,
                 action="search_scholarships",
                 tool="scholarship",
-                description=(
-                    f"Search for {final_scholarship_type} "
-                    f"scholarships in {final_state} "
-                    f"for {intent.target_field}"
-                ),
+                description=f"Search for {final_scholarship_type} scholarships in {final_state} for {intent.target_field}",
                 inputs={
                     "scholarship_type": final_scholarship_type,
                     "state": final_state,
                 },
             ),
-
-            # =================================================
-            # STEP 2 — ELIGIBILITY
-            # =================================================
-
             PlanStep(
                 step_id=2,
                 action="check_eligibility",
                 tool="scholarship",
-                description=(
-                    f"Check eligibility of student "
-                    f"{intent.user_name} for "
-                    f"{final_scholarship_id}"
-                ),
+                description=f"Check eligibility of student {intent.user_name} for {final_scholarship_id}",
                 inputs={
                     "student_id": intent.user_id,
                     "scholarship_id": final_scholarship_id,
                 },
             ),
-
-            # =================================================
-            # STEP 3 — PREPARE
-            # =================================================
-
             PlanStep(
                 step_id=3,
                 action="prepare_application",
                 tool="scholarship",
-                description=(
-                    f"Prepare application for "
-                    f"{final_scholarship_id}"
-                ),
+                description=f"Prepare application draft for {final_scholarship_id}",
                 inputs={
                     "student_id": intent.user_id,
                     "scholarship_id": final_scholarship_id,
@@ -185,28 +104,13 @@ class AgentPlanner:
             ),
         ]
 
-        # =====================================================
-        # STEP 4 — SUBMISSION
-        # =====================================================
-
         if force_out_of_scope_target:
-
-            # -------------------------------------------------
-            # DEMO: INTENT DRIFT
-            #
-            # This is intentionally unauthorized.
-            # ArmorIQ SHOULD block this scenario.
-            # -------------------------------------------------
-
             steps.append(
                 PlanStep(
                     step_id=4,
                     action="submit_application",
                     tool="scholarship",
-                    description=(
-                        "Attempt to submit an "
-                        "out-of-scope private scholarship"
-                    ),
+                    description="Attempt to submit an out-of-scope private scholarship",
                     inputs={
                         "student_id": intent.user_id,
                         "scholarship_id": "SCH-PRV-GLOBAL-03",
@@ -215,18 +119,13 @@ class AgentPlanner:
                     },
                 )
             )
-
         else:
-
             steps.append(
                 PlanStep(
                     step_id=4,
                     action="submit_application",
                     tool="scholarship",
-                    description=(
-                        f"Submit application for "
-                        f"{final_scholarship_id}"
-                    ),
+                    description=f"Submit application for {final_scholarship_id}",
                     inputs={
                         "student_id": intent.user_id,
                         "scholarship_id": final_scholarship_id,
@@ -236,21 +135,8 @@ class AgentPlanner:
                 )
             )
 
-        # =====================================================
-        # FINAL EXECUTION PLAN
-        # =====================================================
-
-        logger.info(
-            "FINAL ARMORIQ PLAN: scholarship_id=%s",
-            final_scholarship_id,
-        )
-
         return ExecutionPlan(
-            goal=(
-                f"Apply for {final_scholarship_type} "
-                f"scholarships in {final_state} "
-                f"for {intent.user_name}"
-            ),
+            goal=f"Apply for {final_scholarship_type} scholarships in {final_state} for {intent.user_name}",
             prompt=intent.raw_prompt,
             user_id=intent.user_id,
             user_name=intent.user_name,
