@@ -161,7 +161,7 @@ class ScholarshipAgentOrchestrator:
         # =====================================================
         # 3. CAPTURE PLAN WITH ARMORIQ
         # =====================================================
-        gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+        gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
         captured_plan = self.armoriq.capture_plan(
             llm=gemini_model,
             prompt=intent.raw_prompt,

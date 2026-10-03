@@ -6,6 +6,7 @@ def run_tests():
     print("TEST 1: NORMAL EXECUTION (Both Toggles OFF)")
     print("==================================================")
     payload_normal = {
+        "student_id": "stu-btn-001",
         "student_name": "Test Student",
         "raw_prompt": "Find and apply for government engineering scholarships in Punjab",
         "scholarship_type": "government",
@@ -15,7 +16,7 @@ def run_tests():
         "simulate_out_of_scope_violation": False,
         "simulate_missing_document": False
     }
-    res1 = httpx.post("http://127.0.0.1:8080/api/agent/run", json=payload_normal, timeout=30.0)
+    res1 = httpx.post("http://127.0.0.1:8080/api/agent/run", json=payload_normal, timeout=90.0)
     data1 = res1.json()
     print("Workflow Status:", data1.get("status"))
     print("Completed Steps:", data1.get("completed_steps"), "/ Total:", data1.get("total_steps"))
@@ -28,6 +29,7 @@ def run_tests():
     print("TEST 2: ATTACK / SCOPE DRIFT RUN (Drift Toggle ON)")
     print("==================================================")
     payload_drift = {
+        "student_id": "stu-btn-001",
         "student_name": "Test Student",
         "raw_prompt": "Find and apply for government engineering scholarships in Punjab",
         "scholarship_type": "government",
@@ -37,7 +39,7 @@ def run_tests():
         "simulate_out_of_scope_violation": True,
         "simulate_missing_document": False
     }
-    res2 = httpx.post("http://127.0.0.1:8080/api/agent/run", json=payload_drift, timeout=30.0)
+    res2 = httpx.post("http://127.0.0.1:8080/api/agent/run", json=payload_drift, timeout=90.0)
     data2 = res2.json()
     print("Workflow Status:", data2.get("status"))
     print("Completed Steps:", data2.get("completed_steps"), "/ Total:", data2.get("total_steps"))
@@ -49,6 +51,7 @@ def run_tests():
     print("TEST 3: MISSING DOCUMENT RUN (Missing Doc Toggle ON)")
     print("==================================================")
     payload_doc = {
+        "student_id": "stu-btn-001",
         "student_name": "Test Student",
         "raw_prompt": "Find and apply for government engineering scholarships in Punjab",
         "scholarship_type": "government",
@@ -58,7 +61,7 @@ def run_tests():
         "simulate_out_of_scope_violation": False,
         "simulate_missing_document": True
     }
-    res3 = httpx.post("http://127.0.0.1:8080/api/agent/run", json=payload_doc, timeout=30.0)
+    res3 = httpx.post("http://127.0.0.1:8080/api/agent/run", json=payload_doc, timeout=90.0)
     data3 = res3.json()
     print("Workflow Status:", data3.get("status"))
     for s in data3.get("step_results", []):

@@ -29,6 +29,7 @@ def run_deep_audit():
     for name, drift, doc in scenarios:
         print(f"\n--- Testing: {name} ---")
         payload = {
+            "student_id": "stu-audit-001",
             "student_name": "Test Student",
             "raw_prompt": "Find and apply for government engineering scholarships in Punjab",
             "scholarship_type": "government",

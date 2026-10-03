@@ -68,7 +68,7 @@ class LiveWebScholarshipSearchTool:
         ddg_results = []
         try:
             with DDGS() as ddgs:
-                ddg_results = list(ddgs.text(search_query, max_results=5))
+                ddg_results = list(ddgs.text(search_query, max_results=3))
         except Exception as e:
             logger.warning(f"DuckDuckGo search error: {e}")
             self.last_reason = "search_backend_unavailable"
@@ -237,7 +237,7 @@ class LiveWebScholarshipSearchTool:
                     "  }\n"
                     "}"
                 )
-                model_name = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+                model_name = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
                 resp = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
