@@ -37,6 +37,11 @@ class EligibilityCheckRequest(BaseModel):
     scholarship_id: str
 
 
+class BatchEligibilityRequest(BaseModel):
+    student_id: str
+    scholarship_ids: List[str]
+
+
 class ApplicationDraftRequest(BaseModel):
     student_id: str
     scholarship_id: str
@@ -176,7 +181,17 @@ async def upload_and_parse_document(
             except Exception as e:
                 suggested_meta = {"note": str(e)}
 
+    doc_id = f"doc-{uuid.uuid4().hex[:12]}"
+    uploaded_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    snippet_clean = extracted_text[:300] if extracted_text else pdf_note[:300]
+
     conn = get_db_connection()
+    conn.execute("""
+        INSERT INTO student_documents
+        (doc_id, student_id, doc_type, original_filename, stored_name, extracted_text_snippet, uploaded_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (doc_id, student_id, doc_type, orig_filename, safe_name, snippet_clean, uploaded_at))
+
     student = conn.execute("SELECT * FROM students WHERE student_id = ?", (student_id,)).fetchone()
     if student:
         st_dict = dict(student)
@@ -187,18 +202,130 @@ async def upload_and_parse_document(
             existing_docs.append(f"{doc_type}.pdf")
 
         conn.execute("UPDATE students SET documents_json = ? WHERE student_id = ?", (json.dumps(existing_docs), student_id))
-        conn.commit()
+    conn.commit()
     conn.close()
 
     return {
         "success": True,
         "status": "uploaded",
+        "doc_id": doc_id,
         "stored_name": safe_name,
         "original_filename": orig_filename,
         "doc_type": doc_type,
-        "extracted_text_snippet": (extracted_text[:300] if extracted_text else pdf_note[:300]),
+        "uploaded_at": uploaded_at,
+        "extracted_text_snippet": snippet_clean,
         "suggested_profile_updates": suggested_meta,
         "message": f"Document '{orig_filename}' uploaded. Suggestions extracted for confirmation."
+    }
+
+
+@router.get("/api/documents/{student_id}")
+def list_student_documents(student_id: str):
+    conn = get_db_connection()
+    rows = conn.execute(
+        "SELECT * FROM student_documents WHERE student_id = ? ORDER BY uploaded_at DESC",
+        (student_id,),
+    ).fetchall()
+    student_row = conn.execute("SELECT documents_json FROM students WHERE student_id = ?", (student_id,)).fetchone()
+    conn.close()
+
+    docs = [dict(r) for r in rows]
+    tracked_names = set()
+    for d in docs:
+        tracked_names.add(d.get("original_filename"))
+        if d.get("doc_type"):
+            tracked_names.add(f"{d['doc_type']}.pdf")
+
+    if student_row and student_row["documents_json"]:
+        try:
+            legacy = json.loads(student_row["documents_json"])
+            for idx, fname in enumerate(legacy):
+                if fname not in tracked_names:
+                    docs.append({
+                        "doc_id": f"legacy-{idx}-{fname}",
+                        "student_id": student_id,
+                        "doc_type": "legacy",
+                        "original_filename": fname,
+                        "stored_name": fname,
+                        "extracted_text_snippet": "",
+                        "uploaded_at": "",
+                    })
+        except Exception:
+            pass
+    return {"student_id": student_id, "documents": docs}
+
+
+@router.delete("/api/documents/{student_id}/{doc_id}")
+def delete_student_document(student_id: str, doc_id: str):
+    conn = get_db_connection()
+    row = conn.execute(
+        "SELECT * FROM student_documents WHERE student_id = ? AND doc_id = ?",
+        (student_id, doc_id),
+    ).fetchone()
+    student_row = conn.execute("SELECT documents_json FROM students WHERE student_id = ?", (student_id,)).fetchone()
+
+    if not row:
+        # Handle legacy string entries cleanly if needed
+        if student_row and student_row["documents_json"]:
+            docs_list = json.loads(student_row["documents_json"])
+            prefix_match = [d for d in docs_list if f"legacy-{docs_list.index(d)}-{d}" == doc_id or d == doc_id]
+            if prefix_match:
+                remaining = [d for d in docs_list if d not in prefix_match]
+                conn.execute("UPDATE students SET documents_json = ? WHERE student_id = ?", (json.dumps(remaining), student_id))
+                conn.commit()
+                conn.close()
+                return {"success": True, "deleted_doc_id": doc_id, "documents": remaining}
+        conn.close()
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found for student '{student_id}'.")
+
+    doc_dict = dict(row)
+    conn.execute("DELETE FROM student_documents WHERE student_id = ? AND doc_id = ?", (student_id, doc_id))
+
+    other_rows = conn.execute(
+        "SELECT original_filename, doc_type FROM student_documents WHERE student_id = ?",
+        (student_id,),
+    ).fetchall()
+    still_present = set()
+    for r in other_rows:
+        still_present.add(r["original_filename"])
+        if r["doc_type"]:
+            still_present.add(f"{r['doc_type']}.pdf")
+
+    remaining_docs = []
+    if student_row and student_row["documents_json"]:
+        try:
+            existing_docs = json.loads(student_row["documents_json"])
+            to_drop = {doc_dict["original_filename"]}
+            if doc_dict.get("doc_type"):
+                to_drop.add(f"{doc_dict['doc_type']}.pdf")
+            for item in existing_docs:
+                if item in to_drop and item not in still_present:
+                    continue
+                remaining_docs.append(item)
+            conn.execute("UPDATE students SET documents_json = ? WHERE student_id = ?", (json.dumps(remaining_docs), student_id))
+        except Exception:
+            pass
+
+    conn.commit()
+    conn.close()
+
+    upload_dir = os.getenv(
+        "SCHOLARSHIP_UPLOAD_DIR",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads"),
+    )
+    safe_stored = os.path.basename(doc_dict.get("stored_name") or "")
+    if safe_stored:
+        disk_path = os.path.join(upload_dir, safe_stored)
+        if os.path.isfile(disk_path):
+            try:
+                os.remove(disk_path)
+            except Exception:
+                pass
+
+    return {
+        "success": True,
+        "deleted_doc_id": doc_id,
+        "documents": remaining_docs,
     }
 
 
@@ -212,8 +339,8 @@ def persist_scholarship_record(sch: Dict[str, Any]):
         INSERT OR REPLACE INTO scholarships 
         (scholarship_id, name, scholarship_type, eligible_states_json, eligible_fields_json,
          income_limit, min_cgpa, amount, deadline, required_documents_json,
-         source_name, source_url, provider, description, fetched_at, evidence_json, apply_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         source_name, source_url, provider, description, fetched_at, evidence_json, apply_url, criteria_flags_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         sch["scholarship_id"],
         sch["name"],
@@ -232,6 +359,7 @@ def persist_scholarship_record(sch: Dict[str, Any]):
         sch.get("fetched_at"),
         json.dumps(sch.get("evidence")) if sch.get("evidence") is not None else None,
         sch.get("apply_url") or sch.get("source_url"),
+        json.dumps(sch.get("criteria_flags")) if sch.get("criteria_flags") is not None else None,
     ))
     conn.commit()
     conn.close()
@@ -257,6 +385,7 @@ def list_scholarships(scholarship_type: Optional[str] = None, state: Optional[st
         item["eligible_fields"] = json.loads(item["eligible_fields_json"]) if item.get("eligible_fields_json") else None
         item["required_documents"] = json.loads(item["required_documents_json"]) if item.get("required_documents_json") else None
         item["evidence"] = json.loads(item["evidence_json"]) if item.get("evidence_json") else {}
+        item["criteria_flags"] = json.loads(item["criteria_flags_json"]) if item.get("criteria_flags_json") else {}
 
         if state and item["eligible_states"]:
             norm_states = [s.strip().lower() for s in item["eligible_states"]]
@@ -272,7 +401,8 @@ def search_scholarships_endpoint(
     type: Optional[str] = "government",
     state: Optional[str] = None,
     field: Optional[str] = None,
-    q: Optional[str] = None
+    q: Optional[str] = None,
+    refresh: bool = False,
 ):
     from app.tools.live_web_search import LiveWebScholarshipSearchTool
     tool = LiveWebScholarshipSearchTool()
@@ -280,7 +410,8 @@ def search_scholarships_endpoint(
         query=q or "",
         state=state,
         field=field,
-        scholarship_type=type or "government"
+        scholarship_type=type or "government",
+        force_refresh=refresh,
     )
     for item in discovered:
         persist_scholarship_record(item)
@@ -307,6 +438,7 @@ def get_scholarship_details(scholarship_id: str):
     item["eligible_fields"] = json.loads(item["eligible_fields_json"]) if item.get("eligible_fields_json") else None
     item["required_documents"] = json.loads(item["required_documents_json"]) if item.get("required_documents_json") else None
     item["evidence"] = json.loads(item["evidence_json"]) if item.get("evidence_json") else {}
+    item["criteria_flags"] = json.loads(item["criteria_flags_json"]) if item.get("criteria_flags_json") else {}
     return item
 
 
@@ -430,6 +562,7 @@ def check_eligibility(req: EligibilityCheckRequest):
     required_docs = json.loads(sc["required_documents_json"]) if sc.get("required_documents_json") else None
     student_docs = json.loads(st["documents_json"]) if st.get("documents_json") else []
     evidence = json.loads(sc["evidence_json"]) if sc.get("evidence_json") else {}
+    criteria_flags = json.loads(sc["criteria_flags_json"]) if sc.get("criteria_flags_json") else {}
 
     criteria: Dict[str, Dict[str, Any]] = {}
     rejection_reasons = []
@@ -465,14 +598,22 @@ def check_eligibility(req: EligibilityCheckRequest):
         }
         rejection_reasons.append(criteria["state"]["reason"])
 
-    # 2. Income Verification
+    # 2. Income Verification (distinguishing verified 'not_required' from unstated 'unknown')
     if sc.get("income_limit") is None:
-        criteria["income"] = {
-            "criterion": "income",
-            "status": "unknown",
-            "reason": "No income limit stated on source.",
-            "evidence": evidence.get("income_limit")
-        }
+        if criteria_flags.get("income_limit") == "not_required" and evidence.get("income_limit"):
+            criteria["income"] = {
+                "criterion": "income",
+                "status": "pass",
+                "reason": "Verified from source: no income limit required.",
+                "evidence": evidence.get("income_limit")
+            }
+        else:
+            criteria["income"] = {
+                "criterion": "income",
+                "status": "unknown",
+                "reason": "No income limit stated on source.",
+                "evidence": evidence.get("income_limit")
+            }
     elif st.get("annual_income") is None:
         criteria["income"] = {
             "criterion": "income",
@@ -528,14 +669,22 @@ def check_eligibility(req: EligibilityCheckRequest):
             }
             rejection_reasons.append(criteria["field"]["reason"])
 
-    # 4. CGPA Verification
+    # 4. CGPA Verification (distinguishing verified 'not_required' from unstated 'unknown')
     if sc.get("min_cgpa") is None:
-        criteria["cgpa"] = {
-            "criterion": "cgpa",
-            "status": "unknown",
-            "reason": "No CGPA requirement stated on source.",
-            "evidence": evidence.get("min_cgpa")
-        }
+        if criteria_flags.get("min_cgpa") == "not_required" and evidence.get("min_cgpa"):
+            criteria["cgpa"] = {
+                "criterion": "cgpa",
+                "status": "pass",
+                "reason": "Verified from source: no minimum CGPA/marks required.",
+                "evidence": evidence.get("min_cgpa")
+            }
+        else:
+            criteria["cgpa"] = {
+                "criterion": "cgpa",
+                "status": "unknown",
+                "reason": "No CGPA requirement stated on source.",
+                "evidence": evidence.get("min_cgpa")
+            }
     elif st.get("cgpa") is None:
         criteria["cgpa"] = {
             "criterion": "cgpa",
@@ -687,16 +836,17 @@ def submit_application(req: ApplicationSubmitRequest):
 
     app_id = req.application_id or f"APP-{req.student_id}-{req.scholarship_id}"
     sc_row = conn.execute(
-        "SELECT name, source_url, apply_url FROM scholarships WHERE scholarship_id = ?",
+        "SELECT name, provider, source_url, apply_url, deadline, required_documents_json FROM scholarships WHERE scholarship_id = ?",
         (req.scholarship_id,)
     ).fetchone()
     sc_info = dict(sc_row) if sc_row else {}
 
     existing_app = conn.execute(
-        "SELECT status, intent_token FROM applications WHERE application_id = ?",
+        "SELECT status, intent_token, applied_at FROM applications WHERE application_id = ?",
         (app_id,)
     ).fetchone()
     if existing_app and existing_app["status"] == "SUBMITTED":
+        packet = _build_prefill_packet(conn, app_id, req.student_id, req.scholarship_id, existing_app["intent_token"])
         conn.close()
         return {
             "application_id": app_id,
@@ -707,6 +857,7 @@ def submit_application(req: ApplicationSubmitRequest):
             "scholarship_name": sc_info.get("name"),
             "source_url": sc_info.get("source_url"),
             "apply_url": sc_info.get("apply_url"),
+            "prefill_packet": packet,
             "message": "Application was already submitted for this student and scholarship."
         }
 
@@ -721,6 +872,7 @@ def submit_application(req: ApplicationSubmitRequest):
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """, (now_str, "submit_application", "mcp_scholarship_tool", req.scholarship_id, str(req.intent_token or "TOKEN-APPROVED"), "ALLOW", 1, "Application successfully submitted."))
     conn.commit()
+    packet = _build_prefill_packet(conn, app_id, req.student_id, req.scholarship_id, str(req.intent_token or "TOKEN-APPROVED"))
     conn.close()
 
     return {
@@ -731,8 +883,118 @@ def submit_application(req: ApplicationSubmitRequest):
         "scholarship_name": sc_info.get("name"),
         "source_url": sc_info.get("source_url"),
         "apply_url": sc_info.get("apply_url"),
+        "prefill_packet": packet,
         "message": "Application submitted successfully through verified intent token governance."
     }
+
+
+def _build_prefill_packet(conn, application_id: str, student_id: str, scholarship_id: str, intent_token: Optional[str]) -> Dict[str, Any]:
+    st_row = conn.execute("SELECT * FROM students WHERE student_id = ?", (student_id,)).fetchone()
+    sc_row = conn.execute("SELECT * FROM scholarships WHERE scholarship_id = ?", (scholarship_id,)).fetchone()
+    app_row = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+    doc_rows = conn.execute(
+        "SELECT doc_id, doc_type, original_filename, uploaded_at FROM student_documents WHERE student_id = ? ORDER BY uploaded_at DESC",
+        (student_id,),
+    ).fetchall()
+
+    st_dict = dict(st_row) if st_row else {}
+    sc_dict = dict(sc_row) if sc_row else {}
+    app_dict = dict(app_row) if app_row else {}
+    req_docs = json.loads(sc_dict["required_documents_json"]) if sc_dict.get("required_documents_json") else []
+    fallback_docs = json.loads(st_dict["documents_json"]) if st_dict.get("documents_json") else []
+    attached = [dict(d) for d in doc_rows] if doc_rows else [
+        {"doc_type": "vault_file", "original_filename": f, "uploaded_at": None} for f in fallback_docs
+    ]
+
+    return {
+        "application_id": application_id,
+        "status": app_dict.get("status", "PREPARED"),
+        "applied_at": app_dict.get("applied_at"),
+        "armoriq_intent_token": intent_token,
+        "scholarship": {
+            "scholarship_id": scholarship_id,
+            "name": sc_dict.get("name"),
+            "provider": sc_dict.get("provider"),
+            "scholarship_type": sc_dict.get("scholarship_type"),
+            "deadline": sc_dict.get("deadline"),
+            "amount": sc_dict.get("amount"),
+            "source_url": sc_dict.get("source_url"),
+            "apply_url": sc_dict.get("apply_url") or sc_dict.get("source_url"),
+            "required_documents": req_docs,
+        },
+        "student_profile": {
+            "student_id": student_id,
+            "name": st_dict.get("name"),
+            "email": st_dict.get("email"),
+            "education": st_dict.get("education"),
+            "state": st_dict.get("state"),
+            "annual_income": st_dict.get("annual_income"),
+            "category": st_dict.get("category"),
+            "cgpa": st_dict.get("cgpa"),
+        },
+        "attached_vault_documents": attached,
+        "handoff_note": "Use these verified fields and vault checklist to complete identity/OTP/CAPTCHA verification on the official external portal.",
+    }
+
+
+@router.post("/api/eligibility/batch-check")
+def batch_check_eligibility(req: BatchEligibilityRequest):
+    conn = get_db_connection()
+    student = conn.execute("SELECT * FROM students WHERE student_id = ?", (req.student_id,)).fetchone()
+    if not student:
+        conn.close()
+        raise HTTPException(status_code=404, detail=f"Student '{req.student_id}' not found.")
+
+    sch_rows = {}
+    if req.scholarship_ids:
+        for sid in req.scholarship_ids[:25]:
+            row = conn.execute(
+                "SELECT scholarship_id, source_url, apply_url, deadline, amount FROM scholarships WHERE scholarship_id = ?",
+                (sid,),
+            ).fetchone()
+            if row:
+                sch_rows[sid] = dict(row)
+    conn.close()
+
+    comparisons = []
+    rank_map = {"eligible": 0, "needs_verification": 1, "ineligible": 2}
+    for sid in req.scholarship_ids[:25]:
+        if sid not in sch_rows:
+            continue
+        try:
+            ev = check_eligibility(EligibilityCheckRequest(student_id=req.student_id, scholarship_id=sid))
+            meta = sch_rows[sid]
+            comparisons.append({
+                **ev,
+                "source_url": meta.get("source_url"),
+                "apply_url": meta.get("apply_url"),
+                "deadline": meta.get("deadline"),
+                "amount": meta.get("amount"),
+            })
+        except HTTPException:
+            continue
+
+    comparisons.sort(key=lambda item: rank_map.get(item.get("verdict", "ineligible"), 3))
+    return {"student_id": req.student_id, "comparisons": comparisons}
+
+
+@router.get("/api/applications/{application_id}/prefill-packet")
+def get_application_prefill_packet(application_id: str):
+    conn = get_db_connection()
+    row = conn.execute("SELECT * FROM applications WHERE application_id = ?", (application_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Application not found")
+    app_dict = dict(row)
+    packet = _build_prefill_packet(
+        conn,
+        application_id=application_id,
+        student_id=app_dict["student_id"],
+        scholarship_id=app_dict["scholarship_id"],
+        intent_token=app_dict.get("intent_token"),
+    )
+    conn.close()
+    return packet
 
 
 @router.get("/api/applications")

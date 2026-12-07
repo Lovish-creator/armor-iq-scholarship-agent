@@ -370,6 +370,9 @@ tests/test_live_and_boundary_rules.py::test_armoriq_intent_scope_allows_private_
 tests/test_live_and_boundary_rules.py::test_live_web_next_data_and_percentage_extraction PASSED [ 71%]
 tests/test_live_and_boundary_rules.py::test_smart_field_and_document_category_matching PASSED [ 74%]
 tests/test_live_and_boundary_rules.py::test_mcp_jsonrpc_enforces_armoriq_and_lists_tools PASSED [ 76%]
+tests/test_live_and_boundary_rules.py::test_not_required_criteria_flags_pass_while_unknown_still_blocks PASSED [ 78%]
+tests/test_live_and_boundary_rules.py::test_batch_eligibility_vault_crud_and_prefill_packet PASSED [ 80%]
+tests/test_live_and_boundary_rules.py::test_live_search_short_ttl_cache PASSED [ 83%]
 tests/test_orchestrator_search_to_eligibility.py::test_orchestrator_uses_discovered_scholarship PASSED [ 79%]
 tests/test_orchestrator_security.py::test_denied_submission_is_never_invoked PASSED [ 82%]
 tests/test_scholarships.py::test_scholarship_listing_and_filtering PASSED [ 84%]
@@ -380,7 +383,7 @@ tests/test_security_boundary.py::test_tool_fails_closed_when_no_armoriq_client P
 tests/test_security_non_execution.py::test_proof_of_non_execution_when_blocked_by_armoriq PASSED [ 97%]
 tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution PASSED [100%]
 
-======================= 39 passed in 58.29s =======================
+======================= 42 passed in 50.20s =======================
 ```
 
 ---
@@ -421,7 +424,7 @@ tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution
 │   └── app.js                      # Real API client controller (zero synthetic fallbacks)
 ├── policies/
 │   └── armoriq.yaml                # ArmorIQ security policy definitions
-├── tests/                          # Automated pytest suite (39 tests, isolated temp DB)
+├── tests/                          # Automated pytest suite (42 tests, isolated temp DB)
 │   ├── conftest.py                 # Isolated temp test DB/upload fixtures
 │   ├── fixtures/                   # Isolated test doubles (Buddy4Study, Portal)
 │   ├── test_live_and_boundary_rules.py

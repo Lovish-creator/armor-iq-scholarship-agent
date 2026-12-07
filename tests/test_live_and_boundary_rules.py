@@ -387,3 +387,196 @@ def test_mcp_jsonrpc_enforces_armoriq_and_lists_tools():
     })
     assert r_call.status_code == 200
     assert r_call.json()["result"]["isError"] is True
+
+
+def test_not_required_criteria_flags_pass_while_unknown_still_blocks():
+    """Verify explicit source quotes for no-income/no-cgpa pass eligibility while omitted fields remain unknown."""
+    from mock_portal.routes import persist_scholarship_record
+
+    tool = LiveWebScholarshipSearchTool()
+    open_text = (
+        "Open to Engineering students across India with no family income limit and "
+        "no minimum marks requirement. Upload Aadhaar Card."
+    )
+    extracted = tool._regex_extract_with_evidence(
+        text=open_text,
+        title="Open Engineering Aid 2026",
+        inferred_type="government",
+        state=None,
+        field="Engineering",
+    )
+    assert extracted["criteria_flags"]["income_limit"] == "not_required"
+    assert extracted["criteria_flags"]["min_cgpa"] == "not_required"
+    assert extracted["eligible_states"] == ["All India"]
+
+    persist_scholarship_record({
+        "scholarship_id": "SCH-NOTREQ-01",
+        "name": "Open Engineering Merit-Free Grant",
+        "scholarship_type": "government",
+        "eligible_states": extracted["eligible_states"],
+        "eligible_fields": ["Engineering"],
+        "income_limit": None,
+        "min_cgpa": None,
+        "required_documents": ["Aadhaar Card"],
+        "source_name": "scholarships.gov.in",
+        "source_url": "https://scholarships.gov.in/open-grant",
+        "fetched_at": "2026-12-07T00:00:00Z",
+        "evidence": extracted["evidence"],
+        "criteria_flags": extracted["criteria_flags"],
+    })
+
+    client.post("/api/student/register", json={
+        "student_id": "stu-notreq-01",
+        "name": "Rohan Kulkarni",
+        "education": "B.Tech CSE",
+        "state": "Maharashtra",
+        "annual_income": 900000,
+    })
+    conn = get_db_connection()
+    conn.execute("UPDATE students SET documents_json = ? WHERE student_id = ?", (json.dumps(["aadhaar_card.pdf"]), "stu-notreq-01"))
+    conn.commit()
+    conn.close()
+
+    res = check_eligibility(EligibilityCheckRequest(student_id="stu-notreq-01", scholarship_id="SCH-NOTREQ-01"))
+    assert res["verdict"] == "eligible"
+    assert res["criteria"]["income"]["status"] == "pass"
+    assert res["criteria"]["cgpa"]["status"] == "pass"
+
+
+def test_batch_eligibility_vault_crud_and_prefill_packet():
+    """Verify batch eligibility comparison sorting, vault list/delete lifecycle, and portal prefill packet."""
+    sid = "stu-vault-crud-01"
+    client.post("/api/student/register", json={
+        "student_id": sid,
+        "name": "Neha Patel",
+        "email": "neha@college.edu.in",
+        "education": "B.Tech Computer Science",
+        "state": "Punjab",
+        "annual_income": 250000,
+        "cgpa": 8.8,
+        "category": "General",
+    })
+
+    # Upload 2 valid PDFs via vault
+    valid_pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF"
+    u1 = client.post(
+        "/api/documents/upload",
+        data={"student_id": sid, "doc_type": "income_certificate"},
+        files={"file": ("income_cert.pdf", valid_pdf, "application/pdf")},
+    )
+    assert u1.status_code == 200
+    doc1_id = u1.json()["doc_id"]
+
+    u2 = client.post(
+        "/api/documents/upload",
+        data={"student_id": sid, "doc_type": "marksheet_12th"},
+        files={"file": ("12th_marks.pdf", valid_pdf, "application/pdf")},
+    )
+    assert u2.status_code == 200
+
+    # List vault documents
+    v_list = client.get(f"/api/documents/{sid}")
+    assert v_list.status_code == 200
+    assert len(v_list.json()["documents"]) >= 2
+
+    # Delete first document cleanly
+    d_res = client.delete(f"/api/documents/{sid}/{doc1_id}")
+    assert d_res.status_code == 200
+    assert d_res.json()["success"] is True
+
+    v_after = client.get(f"/api/documents/{sid}").json()["documents"]
+    assert all(d["doc_id"] != doc1_id for d in v_after)
+
+    # Re-upload income & domicile + check batch comparison and prefill packet
+    from mock_portal.routes import persist_scholarship_record
+    persist_scholarship_record({
+        "scholarship_id": "SCH-BATCH-STATE-FAIL",
+        "name": "Karnataka State Engineering Aid",
+        "scholarship_type": "government",
+        "eligible_states": ["Karnataka"],
+        "eligible_fields": ["Engineering"],
+        "income_limit": 500000,
+        "min_cgpa": 6.0,
+        "required_documents": ["Income Certificate"],
+        "source_name": "scholarships.gov.in",
+        "source_url": "https://scholarships.gov.in/ka-aid",
+        "fetched_at": "2026-12-07T00:00:00Z",
+        "evidence": {"raw_quote": "For Karnataka domicile students."},
+    })
+    for fn, dt in [("income_certificate.pdf", "income_certificate"), ("domicile_proof.pdf", "domicile_proof"), ("bonafide_certificate.pdf", "bonafide_certificate")]:
+        client.post("/api/documents/upload", data={"student_id": sid, "doc_type": dt}, files={"file": (fn, valid_pdf, "application/pdf")})
+
+    batch_r = client.post("/api/eligibility/batch-check", json={
+        "student_id": sid,
+        "scholarship_ids": ["SCH-BATCH-STATE-FAIL", "SCH-GOV-PB-01"],
+    })
+    assert batch_r.status_code == 200
+    comps = batch_r.json()["comparisons"]
+    assert len(comps) == 2
+    assert comps[0]["scholarship_id"] == "SCH-GOV-PB-01"
+    assert comps[0]["verdict"] == "eligible"
+    assert comps[1]["scholarship_id"] == "SCH-BATCH-STATE-FAIL"
+    assert comps[1]["verdict"] == "ineligible"
+
+    sub_r = submit_application(ApplicationSubmitRequest(
+        application_id=f"APP-{sid}-SCH-GOV-PB-01",
+        student_id=sid,
+        scholarship_id="SCH-GOV-PB-01",
+        intent_token="tok-test-prefill",
+        armoriq_decision="ALLOW",
+    ))
+    assert sub_r["status"] == "SUBMITTED"
+    assert sub_r["prefill_packet"]["student_profile"]["email"] == "neha@college.edu.in"
+
+    pkt_r = client.get(f"/api/applications/APP-{sid}-SCH-GOV-PB-01/prefill-packet")
+    assert pkt_r.status_code == 200
+    assert pkt_r.json()["scholarship"]["scholarship_id"] == "SCH-GOV-PB-01"
+    assert len(pkt_r.json()["attached_vault_documents"]) >= 1
+
+
+def test_live_search_short_ttl_cache(monkeypatch):
+    """Verify LiveWebScholarshipSearchTool caches non-empty results cleanly and respects force_refresh."""
+    import app.tools.live_web_search as lws_mod
+
+    monkeypatch.setenv("LIVE_SEARCH_CACHE_TTL_SECONDS", "900")
+    calls = {"count": 0}
+
+    class _FakeDDGS:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def text(self, q, region="in-en", max_results=4):
+            calls["count"] += 1
+            return [{"href": "https://scholarships.gov.in/fake-cache-page", "title": "Cached Scheme", "body": "Engineering scholarship India"}]
+
+    def _fake_extract(self, url, fallback_title, snippet, expected_type, state, field, allow_llm=True):
+        return [{
+            "scholarship_id": "SCH-CACHE-01",
+            "name": "Cached Engineering Grant",
+            "scholarship_type": "government",
+            "eligible_states": ["All India"],
+            "source_name": "scholarships.gov.in",
+            "source_url": url,
+            "fetched_at": "2026-12-07T00:00:00Z",
+            "evidence": {},
+            "criteria_flags": {},
+        }]
+
+    monkeypatch.setattr(lws_mod, "DDGS", _FakeDDGS)
+    monkeypatch.setattr(LiveWebScholarshipSearchTool, "_fetch_and_extract_page_items", _fake_extract)
+
+    tool = LiveWebScholarshipSearchTool()
+    first = tool.search_live_web(query="unique-cache-query-123", scholarship_type="government")
+    assert len(first) == 1
+    first_calls = calls["count"]
+    assert first_calls >= 1
+
+    second = tool.search_live_web(query="unique-cache-query-123", scholarship_type="government")
+    assert len(second) == 1
+    assert tool.last_reason == "cache_hit"
+    assert calls["count"] == first_calls
+
+    third = tool.search_live_web(query="unique-cache-query-123", scholarship_type="government", force_refresh=True)
+    assert len(third) == 1
+    assert calls["count"] > first_calls

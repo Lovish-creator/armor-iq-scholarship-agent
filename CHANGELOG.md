@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-07 — Workflow, Cache, Vault CRUD & Pre-Fill Handoff Upgrade
+- **Explicit `not_required` vs `unknown` eligibility criteria (`app/tools/live_web_search.py`, `mock_portal/database.py`, `mock_portal/routes.py`)**: Extracted verbatim `"no income limit"` and `"no minimum marks/CGPA"` source quotes into `criteria_flags` (`not_required`), allowing verified open schemes to evaluate `pass` while unstated fields continue to fail closed (`unknown` -> `needs_verification`).
+- **Short-TTL SQLite Live Search Cache (`search_cache`)**: Added 15-minute `LIVE_SEARCH_CACHE_TTL_SECONDS` caching with `refresh=true` bypass on `/api/scholarships/search`.
+- **Batch Eligibility Comparison (`POST /api/eligibility/batch-check`)**: Evaluates and ranks all discovered/directory scholarships (`eligible` -> `needs_verification` -> `ineligible`) directly from both Dashboard and Scholarships UI tabs.
+- **Document Vault Management (`student_documents`)**: Added `GET /api/documents/{student_id}` and `DELETE /api/documents/{student_id}/{doc_id}` with safe disk cleanup and UI remove controls.
+- **Verified External Portal Pre-Fill Packet (`GET /api/applications/{application_id}/prefill-packet`)**: Generates copyable/downloadable JSON handoff packets paired with `apply_url` for finishing OTP/CAPTCHA steps on official portals.
+
 ## 2026-12-07 — Real-World Readiness, ArmorIQ Live IAP & Discrepancy Cleanup (`b29d203`)
 
 ### Security, Governance & Zero Synthetic Data

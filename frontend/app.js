@@ -53,7 +53,8 @@ const state = {
         income: localStorage.getItem('scholarshield_student_income') ? parseInt(localStorage.getItem('scholarshield_student_income'), 10) : null,
         cgpa: localStorage.getItem('scholarshield_student_cgpa') ? parseFloat(localStorage.getItem('scholarshield_student_cgpa')) : null,
         category: localStorage.getItem('scholarshield_student_category') || 'General',
-        documents: []
+        documents: [],
+        vaultDocs: []
     },
     intent: {
         prompt: '',
@@ -64,6 +65,7 @@ const state = {
     scholarships: [],
     applications: [],
     latestTelemetry: null,
+    lastPrefillPacket: null,
     pendingDraft: null,
     pendingSuggestions: null,
     auditLogs: [],
@@ -224,6 +226,14 @@ async function fetchStudentProfileFromBackend() {
         state.student.category = data.category || state.student.category;
         state.student.email = data.email || state.student.email || '';
         state.student.documents = Array.isArray(data.documents) ? data.documents : [];
+
+        const docsResp = await fetch(`/api/documents/${encodeURIComponent(state.student.id)}`);
+        if (docsResp.ok) {
+            const docsPayload = await docsResp.json();
+            state.student.vaultDocs = Array.isArray(docsPayload.documents) ? docsPayload.documents : [];
+        } else {
+            state.student.vaultDocs = [];
+        }
         return true;
     } catch (_) {
         return false;
@@ -233,12 +243,81 @@ async function fetchStudentProfileFromBackend() {
 function renderVaultDocuments() {
     const container = document.getElementById('vault-documents-list');
     if (!container) return;
-    const docs = state.student.documents || [];
-    if (docs.length === 0) {
+    const vDocs = state.student.vaultDocs && state.student.vaultDocs.length > 0
+        ? state.student.vaultDocs
+        : (state.student.documents || []).map(d => ({ doc_id: d, original_filename: d, doc_type: 'vault', uploaded_at: '' }));
+    if (vDocs.length === 0) {
         container.innerHTML = '<span class="text-muted" style="font-size:0.8rem;">No documents uploaded yet.</span>';
         return;
     }
-    container.innerHTML = docs.map(doc => `<span class="vault-doc-pill">📄 ${escapeHtml(doc)}</span>`).join('');
+    container.innerHTML = vDocs.map(doc => {
+        const docId = escapeHtml(doc.doc_id || doc.original_filename || '');
+        const fname = escapeHtml(doc.original_filename || docId);
+        const dtype = doc.doc_type ? ` (${escapeHtml(doc.doc_type)})` : '';
+        return `
+            <span class="vault-doc-pill">
+                📄 ${fname}${dtype}
+                <button type="button" onclick="deleteVaultDocument('${docId}')" title="Remove document" style="background:transparent; border:none; color:var(--status-rose); cursor:pointer; font-weight:700; padding:0 2px;">✕</button>
+            </span>
+        `;
+    }).join('');
+}
+
+async function deleteVaultDocument(docId) {
+    if (!state.student.id || !docId) return;
+    try {
+        const resp = await fetch(`/api/documents/${encodeURIComponent(state.student.id)}/${encodeURIComponent(docId)}`, {
+            method: 'DELETE',
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            throw new Error(err.detail || `Delete failed (HTTP ${resp.status})`);
+        }
+        await fetchStudentProfileFromBackend();
+        renderVaultDocuments();
+        showToast('✓ Document removed from vault.', 'amber');
+        addAuditLog('DOC_REMOVED', `Removed vault document '${docId}'.`, 'amber');
+    } catch (err) {
+        showToast(`Delete Document Error: ${err.message}`, 'rose');
+    }
+}
+
+async function copyPrefillPacket(applicationId) {
+    try {
+        const resp = await fetch(`/api/applications/${encodeURIComponent(applicationId)}/prefill-packet`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const packet = await resp.json();
+        const text = JSON.stringify(packet, null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            showToast('✓ Copied verified Portal Pre-Fill Packet JSON to clipboard.', 'emerald');
+        } else {
+            downloadPrefillPacket(applicationId, packet);
+        }
+    } catch (err) {
+        showToast(`Failed to copy Pre-Fill Packet: ${err.message}`, 'rose');
+    }
+}
+
+async function downloadPrefillPacket(applicationId, cachedPacket = null) {
+    try {
+        let packet = cachedPacket;
+        if (!packet) {
+            const resp = await fetch(`/api/applications/${encodeURIComponent(applicationId)}/prefill-packet`);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            packet = await resp.json();
+        }
+        const blob = new Blob([JSON.stringify(packet, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `prefill-${applicationId}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('✓ Downloaded verified Portal Pre-Fill Packet.', 'cyan');
+    } catch (err) {
+        showToast(`Download failed: ${err.message}`, 'rose');
+    }
 }
 
 async function fetchStudentApplications() {
@@ -275,7 +354,11 @@ async function fetchStudentApplications() {
                     </div>
                     <div class="stream-card-body">
                         App ID: <code>${appId}</code> · Applied/Updated: ${escapeHtml(app.applied_at || '')}
-                        ${applyLink ? `<div style="margin-top:4px;">${applyLink}</div>` : ''}
+                        <div style="margin-top:6px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                            ${applyLink}
+                            <button type="button" class="btn-outline" style="padding:3px 8px; font-size:0.72rem;" onclick="copyPrefillPacket('${appId}')">📋 Copy Pre-Fill</button>
+                            <button type="button" class="btn-outline" style="padding:3px 8px; font-size:0.72rem;" onclick="downloadPrefillPacket('${appId}')">⬇️ Download Packet</button>
+                        </div>
                     </div>
                 </div>
             `;
@@ -589,7 +672,7 @@ async function fetchScholarships(type = null, stateFilter = null) {
     }
 }
 
-async function fetchLiveScholarships() {
+async function fetchLiveScholarships(forceRefresh = false) {
     const filterType = document.getElementById('filter-type')?.value || 'all';
     const filterState = document.getElementById('filter-state')?.value || (state.student.state || '');
     const filterQuery = document.getElementById('filter-query')?.value.trim() || '';
@@ -600,6 +683,7 @@ async function fetchLiveScholarships() {
     if (filterState && filterState !== 'All India') params.append('state', filterState);
     if (state.student.field) params.append('field', state.student.field);
     if (filterQuery) params.append('q', filterQuery);
+    if (forceRefresh) params.append('refresh', 'true');
 
     if (searchBtn) {
         searchBtn.disabled = true;
@@ -721,8 +805,8 @@ function renderScholarships() {
                     <div><strong>Provider:</strong> ${provider}</div>
                     <div><strong>States:</strong> ${statesList}</div>
                     <div><strong>Eligible Courses/Fields:</strong> ${fieldsList}</div>
-                    <div><strong>Income Limit:</strong> ${sch.income_limit ? formatCurrency(sch.income_limit) : 'Not stated'}</div>
-                    <div><strong>Min CGPA:</strong> ${sch.min_cgpa ? escapeHtml(sch.min_cgpa) : 'Not specified'}</div>
+                    <div><strong>Income Limit:</strong> ${sch.income_limit ? formatCurrency(sch.income_limit) : ((sch.criteria_flags && sch.criteria_flags.income_limit === 'not_required') ? 'No limit (Verified)' : 'Not stated')}</div>
+                    <div><strong>Min CGPA:</strong> ${sch.min_cgpa ? escapeHtml(sch.min_cgpa) : ((sch.criteria_flags && sch.criteria_flags.min_cgpa === 'not_required') ? 'No requirement (Verified)' : 'Not specified')}</div>
                     <div><strong>Required Docs:</strong> ${reqDocs}</div>
                     <div><strong>Deadline:</strong> ${deadline}</div>
                     ${fetchedAt ? `<div class="font-mono text-muted" style="font-size:0.7rem;">Fetched: ${fetchedAt}</div>` : ''}
@@ -780,49 +864,14 @@ async function checkSpecificEligibility(scholarshipId) {
 
         const res = await resp.json();
         const verdict = res.verdict || (res.is_eligible ? 'eligible' : 'ineligible');
-        const criteria = res.criteria || {};
-
-        let badgeClass = 'badge-unknown';
-        let verdictLabel = 'NEEDS VERIFICATION';
         if (verdict === 'eligible') {
-            badgeClass = 'badge-pass';
-            verdictLabel = 'VERIFIED ELIGIBLE';
             showToast(`✓ Eligible for scholarship '${res.scholarship_name || scholarshipId}'!`, 'emerald');
         } else if (verdict === 'ineligible') {
-            badgeClass = 'badge-fail';
-            verdictLabel = 'INELIGIBLE';
             showToast(`⚠️ Ineligible: ${(res.rejection_reasons || []).join('; ') || 'Criteria not met'}`, 'rose');
         } else {
             showToast(`❓ Needs Verification: Incomplete portal data or missing document.`, 'amber');
         }
-
-        if (breakdownContainer) {
-            const criteriaRows = Object.entries(criteria).map(([critName, item]) => {
-                const status = (item.status || 'unknown').toLowerCase();
-                const badge = status === 'pass' 
-                    ? '<span class="badge-pass">PASS</span>'
-                    : (status === 'fail' ? '<span class="badge-fail">FAIL</span>' : '<span class="badge-unknown">UNKNOWN</span>');
-                return `
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; font-size:0.75rem;">
-                        <span style="text-transform:capitalize;">${escapeHtml(critName)}:</span>
-                        <div style="display:flex; gap:6px; align-items:center;">
-                            <span class="text-muted" style="font-size:0.7rem;">${escapeHtml(item.reason || '')}</span>
-                            ${badge}
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            breakdownContainer.innerHTML = `
-                <div style="background:rgba(0,0,0,0.4); border-radius:6px; padding:10px; border:1px solid var(--border-subtle); margin-top:8px;">
-                    <div style="display:flex; justify-content:space-between; margin-bottom:8px; font-weight:700; font-size:0.8rem;">
-                        <span>Eligibility Verdict:</span>
-                        <span class="${badgeClass}">${verdictLabel}</span>
-                    </div>
-                    ${criteriaRows}
-                </div>
-            `;
-        }
+        _renderBreakdownIntoCard(scholarshipId, res);
 
         addAuditLog('ELIGIBILITY_EVAL', `Evaluated ${scholarshipId} for ${state.student.name}: verdict=${verdict}`, verdict === 'eligible' ? 'green' : 'amber');
     } catch (err) {
@@ -889,7 +938,113 @@ async function runWorkflowForScholarship(scholarshipId) {
     await executeWorkflowFromDashboard(scholarshipId);
 }
 
-function renderDiscoveredCandidates(candidates) {
+function _renderBreakdownIntoCard(scholarshipId, res) {
+    const breakdownContainer = document.getElementById(`elig-breakdown-${scholarshipId}`);
+    if (!breakdownContainer) return;
+    const verdict = res.verdict || (res.is_eligible ? 'eligible' : 'ineligible');
+    const criteria = res.criteria || {};
+    let badgeClass = 'badge-unknown';
+    let verdictLabel = 'NEEDS VERIFICATION';
+    if (verdict === 'eligible') {
+        badgeClass = 'badge-pass';
+        verdictLabel = 'VERIFIED ELIGIBLE';
+    } else if (verdict === 'ineligible') {
+        badgeClass = 'badge-fail';
+        verdictLabel = 'INELIGIBLE';
+    }
+    const criteriaRows = Object.entries(criteria).map(([critName, item]) => {
+        const status = (item.status || 'unknown').toLowerCase();
+        const badge = status === 'pass'
+            ? '<span class="badge-pass">PASS</span>'
+            : (status === 'fail' ? '<span class="badge-fail">FAIL</span>' : '<span class="badge-unknown">UNKNOWN</span>');
+        return `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; font-size:0.75rem;">
+                <span style="text-transform:capitalize;">${escapeHtml(critName)}:</span>
+                <div style="display:flex; gap:6px; align-items:center;">
+                    <span class="text-muted" style="font-size:0.7rem;">${escapeHtml(item.reason || '')}</span>
+                    ${badge}
+                </div>
+            </div>
+        `;
+    }).join('');
+    breakdownContainer.innerHTML = `
+        <div style="background:rgba(0,0,0,0.4); border-radius:6px; padding:10px; border:1px solid var(--border-subtle); margin-top:8px;">
+            <div style="display:flex; justify-content:space-between; margin-bottom:8px; font-weight:700; font-size:0.8rem;">
+                <span>Eligibility Verdict:</span>
+                <span class="${badgeClass}">${verdictLabel}</span>
+            </div>
+            ${criteriaRows}
+        </div>
+    `;
+}
+
+async function compareDirectoryScholarships() {
+    if (!state.student.id || !state.student.name) {
+        showToast('Please save your Student Profile before comparing eligibility.', 'amber');
+        switchTab('profile');
+        return;
+    }
+    if (!state.scholarships || state.scholarships.length === 0) {
+        showToast('No scholarships in directory to compare.', 'amber');
+        return;
+    }
+    try {
+        const ids = state.scholarships.map(s => s.scholarship_id || s.id).filter(Boolean);
+        const resp = await fetch('/api/eligibility/batch-check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ student_id: state.student.id, scholarship_ids: ids })
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            throw new Error(err.detail || `Batch check failed (HTTP ${resp.status})`);
+        }
+        const data = await resp.json();
+        const comparisons = data.comparisons || [];
+        const orderMap = new Map(comparisons.map((c, idx) => [c.scholarship_id, idx]));
+        state.scholarships.sort((a, b) => {
+            const ai = orderMap.has(a.scholarship_id) ? orderMap.get(a.scholarship_id) : 999;
+            const bi = orderMap.has(b.scholarship_id) ? orderMap.get(b.scholarship_id) : 999;
+            return ai - bi;
+        });
+        renderScholarships();
+        comparisons.forEach(ev => _renderBreakdownIntoCard(ev.scholarship_id, ev));
+        const eligCount = comparisons.filter(c => c.verdict === 'eligible').length;
+        showToast(`Compared ${comparisons.length} scholarships: ${eligCount} verified eligible!`, eligCount > 0 ? 'emerald' : 'cyan');
+    } catch (err) {
+        showToast(`Compare Error: ${err.message}`, 'rose');
+    }
+}
+
+async function compareAllDiscoveredEligibility() {
+    if (!state.student.id || !state.student.name) {
+        showToast('Please configure your Student Profile first.', 'amber');
+        return;
+    }
+    const candidates = (state.latestTelemetry && state.latestTelemetry.discovered_scholarships) || [];
+    if (candidates.length === 0) {
+        showToast('No discovered candidates to compare.', 'amber');
+        return;
+    }
+    try {
+        const ids = candidates.map(c => c.scholarship_id).filter(Boolean);
+        const resp = await fetch('/api/eligibility/batch-check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ student_id: state.student.id, scholarship_ids: ids })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        const eligMap = new Map((data.comparisons || []).map(item => [item.scholarship_id, item]));
+        renderDiscoveredCandidates(candidates, eligMap);
+        const eligCount = (data.comparisons || []).filter(c => c.verdict === 'eligible').length;
+        showToast(`Checked ${candidates.length} candidates: ${eligCount} verified eligible!`, eligCount > 0 ? 'emerald' : 'cyan');
+    } catch (err) {
+        showToast(`Batch Compare Failed: ${err.message}`, 'rose');
+    }
+}
+
+function renderDiscoveredCandidates(candidates, eligibilityMap = null) {
     const card = document.getElementById('dash-discovered-card');
     const list = document.getElementById('dash-discovered-list');
     if (!card || !list) return;
@@ -901,7 +1056,16 @@ function renderDiscoveredCandidates(candidates) {
     }
 
     card.classList.remove('hidden');
-    list.innerHTML = candidates.map(c => {
+    const sorted = eligibilityMap
+        ? [...candidates].sort((a, b) => {
+            const rank = v => (v === 'eligible' ? 0 : (v === 'needs_verification' ? 1 : 2));
+            const ea = eligibilityMap.get(a.scholarship_id)?.verdict || 'ineligible';
+            const eb = eligibilityMap.get(b.scholarship_id)?.verdict || 'ineligible';
+            return rank(ea) - rank(eb);
+        })
+        : candidates;
+
+    list.innerHTML = sorted.map(c => {
         const sid = escapeHtml(c.scholarship_id || '');
         const sname = escapeHtml(c.name || sid);
         const stype = escapeHtml((c.scholarship_type || 'unknown').toUpperCase());
@@ -912,11 +1076,29 @@ function renderDiscoveredCandidates(candidates) {
         const applyUrl = c.apply_url && isValidHttpUrl(c.apply_url)
             ? `<a href="${escapeHtml(c.apply_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-cyan); text-decoration:underline;">Apply Portal ↗</a>`
             : '';
+
+        let evalBadge = '';
+        let critMiniRow = '';
+        const ev = eligibilityMap ? eligibilityMap.get(c.scholarship_id) : null;
+        if (ev) {
+            const v = ev.verdict || 'needs_verification';
+            const bCls = v === 'eligible' ? 'badge-pass' : (v === 'ineligible' ? 'badge-fail' : 'badge-unknown');
+            const vTxt = v === 'eligible' ? 'ELIGIBLE' : (v === 'ineligible' ? 'INELIGIBLE' : 'NEEDS VERIFICATION');
+            evalBadge = `<span class="${bCls}" style="margin-left:6px;">${vTxt}</span>`;
+            const pills = Object.entries(ev.criteria || {}).map(([k, item]) => {
+                const s = (item.status || 'unknown').toLowerCase();
+                const cls = s === 'pass' ? 'badge-pass' : (s === 'fail' ? 'badge-fail' : 'badge-unknown');
+                return `<span class="${cls}" style="font-size:0.64rem; padding:1px 5px;">${escapeHtml(k)}: ${s.toUpperCase()}</span>`;
+            }).join(' ');
+            critMiniRow = `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">${pills}</div>`;
+        }
+
         return `
             <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; background:rgba(0,0,0,0.3); border:1px solid var(--border-subtle); border-radius:6px; padding:8px 10px; font-size:0.78rem;">
                 <div>
-                    <div><strong>${sname}</strong> <span class="badge-chip chip-cyan">${stype}</span></div>
+                    <div><strong>${sname}</strong> <span class="badge-chip chip-cyan">${stype}</span>${evalBadge}</div>
                     <div class="text-muted font-mono" style="font-size:0.7rem;">${sid} · Deadline: ${deadline} ${srcUrl ? '· ' + srcUrl : ''} ${applyUrl ? '· ' + applyUrl : ''}</div>
+                    ${critMiniRow}
                 </div>
                 <button type="button" class="btn-outline" style="padding:4px 8px; font-size:0.72rem; white-space:nowrap;" onclick="runWorkflowForScholarship('${sid}')">Target</button>
             </div>
@@ -1148,16 +1330,43 @@ async function approveCurrentApplication() {
         }
 
         const res = await resp.json();
+        const execRes = res.execution_result || res;
         const appAlert = document.getElementById('dash-approval-alert');
         if (appAlert) appAlert.classList.add('hidden');
 
         setPipelineStep(5, 'done');
-        const officialPortalMsg = res.apply_url && isValidHttpUrl(res.apply_url)
-            ? ` Official Apply Portal: ${res.apply_url}`
+        const submittedAppId = execRes.application_id || res.application_id || state.pendingDraft.application_id;
+        state.lastPrefillPacket = execRes.prefill_packet || res.prefill_packet || null;
+        const applyPortalUrl = execRes.apply_url || res.apply_url;
+        const officialPortalMsg = applyPortalUrl && isValidHttpUrl(applyPortalUrl)
+            ? ` Official Apply Portal: ${applyPortalUrl}`
             : '';
-        appendStreamCard('05. Submission Authorized & Executed', 'scholarship.submit_application', `Application successfully submitted. Official App ID: ${res.application_id || state.pendingDraft.application_id}.${officialPortalMsg}`, 'ALLOW');
+        appendStreamCard('05. Submission Authorized & Executed', 'scholarship.submit_application', `Application successfully submitted. Official App ID: ${submittedAppId}.${officialPortalMsg}`, 'ALLOW');
+
+        const streamContainer = document.getElementById('dash-stream-container');
+        if (streamContainer && submittedAppId) {
+            const handoffBar = document.createElement('div');
+            handoffBar.className = 'stream-card card-allow';
+            const portalBtn = applyPortalUrl && isValidHttpUrl(applyPortalUrl)
+                ? `<a href="${escapeHtml(applyPortalUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary-sm" style="text-decoration:none;">Open Official Apply Portal ↗</a>`
+                : '';
+            handoffBar.innerHTML = `
+                <div class="stream-card-header">
+                    <span class="stream-tool-name">Portal Pre-Fill Handoff Ready</span>
+                    <span class="badge-allowed">READY FOR PORTAL</span>
+                </div>
+                <div class="stream-card-body">Use your verified Pre-Fill Packet + uploaded vault checklist to complete OTP/CAPTCHA steps on the official portal.</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+                    ${portalBtn}
+                    <button type="button" class="btn-outline" onclick="copyPrefillPacket('${escapeHtml(submittedAppId)}')">📋 Copy Pre-Fill Packet</button>
+                    <button type="button" class="btn-outline" onclick="downloadPrefillPacket('${escapeHtml(submittedAppId)}')">⬇️ Download JSON</button>
+                </div>
+            `;
+            streamContainer.appendChild(handoffBar);
+        }
+
         showToast('✓ Application successfully submitted with explicit student approval!', 'emerald');
-        addAuditLog('APPLICATION_SUBMITTED', `Application ${res.application_id || state.pendingDraft.application_id} submitted with human consent.`, 'green');
+        addAuditLog('APPLICATION_SUBMITTED', `Application ${submittedAppId} submitted with human consent.`, 'green');
         state.pendingDraft = null;
         fetchStudentApplications();
     } catch (err) {
@@ -1604,4 +1813,9 @@ window.checkSpecificEligibility = checkSpecificEligibility;
 window.prepareApplicationDraft = prepareApplicationDraft;
 window.approveCurrentApplication = approveCurrentApplication;
 window.rejectCurrentApplication = rejectCurrentApplication;
+window.deleteVaultDocument = deleteVaultDocument;
+window.copyPrefillPacket = copyPrefillPacket;
+window.downloadPrefillPacket = downloadPrefillPacket;
+window.compareAllDiscoveredEligibility = compareAllDiscoveredEligibility;
+window.compareDirectoryScholarships = compareDirectoryScholarships;
 window.showToast = showToast;

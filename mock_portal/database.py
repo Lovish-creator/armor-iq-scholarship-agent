@@ -64,7 +64,30 @@ def _ensure_schema(conn):
             description TEXT,
             fetched_at TEXT,
             evidence_json TEXT,
-            apply_url TEXT
+            apply_url TEXT,
+            criteria_flags_json TEXT
+        )
+    """)
+
+    # Uploaded Vault Documents table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS student_documents (
+            doc_id TEXT PRIMARY KEY,
+            student_id TEXT NOT NULL,
+            doc_type TEXT,
+            original_filename TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            extracted_text_snippet TEXT,
+            uploaded_at TEXT NOT NULL
+        )
+    """)
+
+    # Short-TTL Live Search Cache table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS search_cache (
+            cache_key TEXT PRIMARY KEY,
+            results_json TEXT NOT NULL,
+            cached_at TEXT NOT NULL
         )
     """)
 
@@ -104,7 +127,8 @@ def _ensure_schema(conn):
         ("source_url", "TEXT"),
         ("provider", "TEXT"),
         ("description", "TEXT"),
-        ("apply_url", "TEXT")
+        ("apply_url", "TEXT"),
+        ("criteria_flags_json", "TEXT"),
     ]:
         try:
             cursor.execute(f"ALTER TABLE scholarships ADD COLUMN {col[0]} {col[1]}")

@@ -33,6 +33,7 @@ class ScholarshipItem(BaseModel):
     fetched_at: Optional[str] = None
     last_checked: Optional[str] = None
     evidence: Optional[Dict[str, Optional[str]]] = None
+    criteria_flags: Optional[Dict[str, str]] = None
     deadline_passed: Optional[bool] = None
 
     def model_post_init(self, __context: Any) -> None:

@@ -173,14 +173,16 @@ def search_live_scholarships(
     type: Optional[str] = "government",
     state: Optional[str] = None,
     field: Optional[str] = None,
-    q: Optional[str] = None
+    q: Optional[str] = None,
+    refresh: bool = False,
 ):
     try:
         discovered = orchestrator.web_search_tool.search_live_web(
             query=q or "",
             state=state,
             field=field,
-            scholarship_type=type or "government"
+            scholarship_type=type or "government",
+            force_refresh=refresh,
         )
         for item in discovered:
             persist_scholarship_record(item)

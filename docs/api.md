@@ -197,6 +197,16 @@ Executes autonomous agent planning and tool execution under ArmorIQ policy gover
   - Pauses before final submission and returns `status: "AWAITING_APPROVAL"` with draft details.
   - Returns `status: "BLOCKED"` if out-of-scope tool invocation is intercepted by ArmorIQ.
 
+### `POST /api/eligibility/batch-check`
+Evaluates multiple scholarships concurrently for a student and returns comparisons ordered `eligible` -> `needs_verification` -> `ineligible`.
+- **Request Body**: `{ "student_id": "stu-12345", "scholarship_ids": ["SCH-1", "SCH-2"] }`
+
+### `GET /api/documents/{student_id}` & `DELETE /api/documents/{student_id}/{doc_id}`
+Lists persisted PDF vault entries (`student_documents`) or deletes a specific uploaded document from DB and disk.
+
+### `GET /api/applications/{application_id}/prefill-packet`
+Returns the verified external portal handoff packet (`scholarship` URLs/`apply_url`, verified `student_profile`, `attached_vault_documents`, and `armoriq_intent_token`) for completing external OTP/CAPTCHA submission.
+
 ### `POST /api/agent/approve`
 Explicit human-in-the-loop authorization to submit a drafted scholarship application.
 - **Request Body**:
@@ -208,7 +218,7 @@ Explicit human-in-the-loop authorization to submit a drafted scholarship applica
   "intent_token": "armoriq_token_string"
 }
 ```
-- **Response `200 OK`**: Application submitted with confirmation receipt.
+- **Response `200 OK`**: Application submitted with confirmation receipt and `prefill_packet`.
 
 ---
 

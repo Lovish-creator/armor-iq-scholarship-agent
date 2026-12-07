@@ -188,14 +188,78 @@ class LiveWebScholarshipSearchTool:
     def __init__(self):
         self.last_reason: Optional[str] = None
 
+    def _build_cache_key(
+        self,
+        query: str,
+        state: Optional[str],
+        field: Optional[str],
+        scholarship_type: str,
+    ) -> str:
+        return "|".join([
+            (scholarship_type or "all").strip().lower(),
+            (state or "").strip().lower(),
+            (field or "").strip().lower(),
+            sanitize_text(query or "").lower(),
+        ])
+
+    def _get_cached_results(self, cache_key: str, ttl_seconds: int) -> Optional[List[Dict[str, Any]]]:
+        if ttl_seconds <= 0:
+            return None
+        try:
+            from mock_portal.database import get_db_connection
+            conn = get_db_connection()
+            row = conn.execute(
+                "SELECT results_json, cached_at FROM search_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+            conn.close()
+            if not row:
+                return None
+            cached_dt = datetime.datetime.fromisoformat(row["cached_at"])
+            if cached_dt.tzinfo is None:
+                cached_dt = cached_dt.replace(tzinfo=datetime.timezone.utc)
+            age = (datetime.datetime.now(datetime.timezone.utc) - cached_dt).total_seconds()
+            if age <= ttl_seconds:
+                parsed = json.loads(row["results_json"])
+                if isinstance(parsed, list) and parsed:
+                    return parsed
+        except Exception as exc:
+            logger.debug("Search cache read note: %s", exc)
+        return None
+
+    def _save_cached_results(self, cache_key: str, results: List[Dict[str, Any]], ttl_seconds: int) -> None:
+        if ttl_seconds <= 0 or not results:
+            return
+        try:
+            from mock_portal.database import get_db_connection
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            conn = get_db_connection()
+            conn.execute(
+                "INSERT OR REPLACE INTO search_cache (cache_key, results_json, cached_at) VALUES (?, ?, ?)",
+                (cache_key, json.dumps(results), now_iso),
+            )
+            conn.commit()
+            conn.close()
+        except Exception as exc:
+            logger.debug("Search cache write note: %s", exc)
+
     def search_live_web(
         self,
         query: str = "",
         state: Optional[str] = None,
         field: Optional[str] = None,
         scholarship_type: str = "government",
+        force_refresh: bool = False,
     ) -> List[Dict[str, Any]]:
         self.last_reason = None
+        ttl_seconds = int(os.getenv("LIVE_SEARCH_CACHE_TTL_SECONDS", "900"))
+        cache_key = self._build_cache_key(query, state, field, scholarship_type)
+        if not force_refresh:
+            cached = self._get_cached_results(cache_key, ttl_seconds)
+            if cached is not None:
+                self.last_reason = "cache_hit"
+                return cached
+
         results: List[Dict[str, Any]] = []
         seen_ids = set()
         seen_urls = set()
@@ -256,6 +320,8 @@ class LiveWebScholarshipSearchTool:
 
         if not results:
             self.last_reason = "no_results_after_extraction"
+        else:
+            self._save_cached_results(cache_key, results, ttl_seconds)
 
         return results
 
@@ -407,6 +473,7 @@ class LiveWebScholarshipSearchTool:
             "description": extracted.get("description") or (snippet[:300] if snippet else text_for_extraction[:250]),
             "fetched_at": now_iso,
             "evidence": extracted.get("evidence", {}),
+            "criteria_flags": extracted.get("criteria_flags") or {},
         }]
 
     def _infer_scholarship_type(
@@ -587,6 +654,7 @@ class LiveWebScholarshipSearchTool:
                 "description": sanitize_text(ben_txt or elig_txt)[:280] or criteria.get("description"),
                 "fetched_at": now_iso,
                 "evidence": evidence,
+                "criteria_flags": criteria.get("criteria_flags") or {},
             })
 
         return extracted_items
@@ -661,6 +729,7 @@ class LiveWebScholarshipSearchTool:
                         data[key] = regex_data[key]
                         if (regex_data.get("evidence") or {}).get(key):
                             data["evidence"][key] = regex_data["evidence"][key]
+                data["criteria_flags"] = regex_data.get("criteria_flags") or {}
                 return data
             except Exception as exc:
                 logger.debug("Gemini JSON parse note: %s", exc)
@@ -735,6 +804,19 @@ class LiveWebScholarshipSearchTool:
             except Exception:
                 income_limit = None
 
+        criteria_flags: Dict[str, str] = {}
+        if income_limit is None:
+            no_inc_m = re.search(
+                r'((?:no|without\s+any|regardless\s+of|irrespective\s+of)\s+(?:family\s+|annual\s+)?income\s+(?:limit|ceiling|criteria|restriction|bar|cap)|no\s+income\s+(?:limit|cap))',
+                text,
+                re.IGNORECASE,
+            )
+            if no_inc_m:
+                quote = no_inc_m.group(1).strip()
+                if quote.lower() in text_lower:
+                    criteria_flags["income_limit"] = "not_required"
+                    evidence["income_limit"] = quote
+
         # 2. CGPA or Percentage Marks Pattern
         cgpa_m = re.search(
             r'((?:min(?:imum)?\s+)?cgpa\s*(?:of|required|is|at\s+least)?[^.\n\r]{0,20}?(\d(?:\.\d+)?)\s*(?:cgpa|or\s+above|\/10)?)',
@@ -765,6 +847,18 @@ class LiveWebScholarshipSearchTool:
                         evidence["min_cgpa"] = quote
                 except Exception:
                     min_cgpa = None
+
+        if min_cgpa is None:
+            no_cgpa_m = re.search(
+                r'((?:no|without\s+any|regardless\s+of)\s+(?:minimum\s+)?(?:marks|percentage|cgpa|gpa)\s+(?:limit|criteria|requirement|cutoff)|no\s+minimum\s+(?:marks|cgpa|percentage))',
+                text,
+                re.IGNORECASE,
+            )
+            if no_cgpa_m:
+                quote = no_cgpa_m.group(1).strip()
+                if quote.lower() in text_lower:
+                    criteria_flags["min_cgpa"] = "not_required"
+                    evidence["min_cgpa"] = quote
 
         # 3. Award Amount Pattern
         amt_m = re.search(
@@ -806,7 +900,7 @@ class LiveWebScholarshipSearchTool:
                 evidence["eligible_states"] = win
 
         if not eligible_states:
-            for nat_phrase in ("all india", "indian students", "indian nationals", "domicile of india", "citizen of india"):
+            for nat_phrase in ("all india", "pan india", "across india", "any state in india", "indian students", "indian nationals", "domicile of india", "citizen of india"):
                 win = self._find_verbatim_window(text, nat_phrase)
                 if win:
                     eligible_states = ["All India"]
@@ -862,4 +956,5 @@ class LiveWebScholarshipSearchTool:
             "required_documents": required_documents,
             "description": text[:240] if text else None,
             "evidence": evidence,
+            "criteria_flags": criteria_flags,
         }

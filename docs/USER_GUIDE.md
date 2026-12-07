@@ -16,7 +16,7 @@ How to discover real scholarships, verify three-valued eligibility, and apply sa
    - Supported types: `Income Certificate`, `Aadhaar / Govt ID`, `Domicile Proof`, `Marksheet`, `Bonafide / Admission Proof`, `Caste / Category Certificate`, `Bank Passbook`.
    - Security enforcement: Only `.pdf` files with valid `%PDF-` headers (max 10 MB) are accepted and stored under randomized UUID filenames.
    - If the PDF contains extractable text metadata, **Extracted Document Metadata** appears below so you can explicitly review and click **Confirm & Apply to Profile**—your profile is never silently overwritten.
-   - Uploaded documents appear under **Verified Vault Documents** immediately.
+   - Uploaded documents appear under **Verified Vault Documents** immediately with document type and a **✕** remove control (`DELETE /api/documents/{student_id}/{doc_id}`).
 
 ---
 
@@ -24,11 +24,11 @@ How to discover real scholarships, verify three-valued eligibility, and apply sa
 Open the **🎓 Scholarships** tab:
 1. Enter a keyword in the search box (for example: `Tata Pankh`, `AICTE Pragati`, `NSP post matric`, `HDFC Parivartan`).
 2. Choose **Scope** (`All Types`, `Government Only`, `Private Only`) and **State**.
-3. Click **🔍 Search Live Web** (`GET /api/scholarships/search`).
-   - Results come directly from DuckDuckGo web search and Buddy4Study Next.js structured SSR data (`__NEXT_DATA__`), with bot-challenge and non-200 pages filtered out.
-   - Every card displays `source_url` (**Official Source ↗**), direct `apply_url` (**Official Apply Portal ↗** when available), verbatim extracted `evidence` quotes, deadlines, and `Unavailable` / `Not stated` wherever a source omitted a field.
-4. Click **Check Eligibility** (`POST /api/eligibility/check`) on any card to inspect the 5-criterion breakdown (`state`, `income`, `field`, `cgpa`, `documents`) with three-valued verdicts:
-   - **`VERIFIED ELIGIBLE`**: All stated criteria pass and required documents are in your vault.
+3. Click **🔍 Search Live Web** (`GET /api/scholarships/search?refresh=true`).
+   - Results come directly from DuckDuckGo web search and Buddy4Study Next.js structured SSR data (`__NEXT_DATA__`), with bot-challenge and non-200 pages filtered out and repeated queries cached for 15 minutes (`LIVE_SEARCH_CACHE_TTL_SECONDS=900`).
+   - Every card displays `source_url` (**Official Source ↗**), direct `apply_url` (**Official Apply Portal ↗** when available), verbatim extracted `evidence` quotes, deadlines, verified `No limit` / `No requirement` markers when stated verbatim by the source, and `Unavailable` / `Not stated` wherever omitted.
+4. Click **📊 Compare Eligibility** (`POST /api/eligibility/batch-check`) to evaluate and sort all directory schemes at once, or **Check Eligibility** on a single card to inspect the 5-criterion breakdown (`state`, `income`, `field`, `cgpa`, `documents`):
+   - **`VERIFIED ELIGIBLE`**: All stated criteria pass (including verified `not_required` clauses) and required documents are in your vault.
    - **`NEEDS VERIFICATION`**: One or more criteria are `null` ("Not stated on source") or omitted from your student profile. Auto-submission stays blocked fail-closed.
    - **`INELIGIBLE`**: At least one requirement fails (state mismatch, income above ceiling, course mismatch, CGPA below cutoff, or missing required PDF).
 
@@ -40,11 +40,11 @@ You can run the agent either from **📊 Dashboard** or by clicking **⚡ Apply 
 1. Set **Authorized Scope** (`Government Schemes`, `Private / Corporate Grants`, or `All Verified Schemes`) and optional custom instruction on the Dashboard (or click **✏️ Configure**).
 2. Click **⚡ Run Safe Scholarship Agent** (`POST /api/agent/run`):
    - **Plan Capture & Token Minting**: Gemini synthesizes reasoning (`gemini-3-flash-preview` / fallback), ArmorIQ Cloud IAP (`ArmorIQ: LIVE` banner at top) captures the execution graph, and mints a short-lived SECP256R1-signed Intent Token with SHA-256 Merkle root.
-   - **Live Discovered Candidates Panel**: Shows ranked live schemes with direct **Official Source ↗** and **Apply Portal ↗** links so you can inspect alternatives or open the external government/institutional application portal directly.
+   - **Live Discovered Candidates Panel**: Shows ranked live schemes with direct **Official Source ↗** and **Apply Portal ↗** links plus **📊 Compare All Eligibility** to inspect `ELIGIBLE` vs. `NEEDS VERIFICATION` vs. `INELIGIBLE` across all candidates before targeting one.
 3. **Human Approval Gate (`AWAITING_APPROVAL`)**:
    - When the selected scheme passes all 5 eligibility checks and ArmorIQ allows the step, execution pauses before `submit_application` and displays the **Human Approval Required** banner with the draft ID, Intent Token, and portal links.
    - Click **✓ Approve & Submit Application** (`POST /api/agent/approve`) to submit under verified ArmorIQ Cloud IAP enforcement, or **✕ Cancel** to abort.
-   - Submitted receipts and saved drafts appear under **My Applications & Receipts** in **👤 Profile & Vault**.
+   - Once submitted, **📋 Copy Pre-Fill Packet** / **⬇️ Download JSON** (`GET /api/applications/{id}/prefill-packet`) gives you a verified profile & vault checklist alongside **Open Official Apply Portal ↗** (`apply_url`) to finish external OTP/CAPTCHA steps. Submitted receipts also persist under **My Applications & Receipts** in **👤 Profile & Vault**.
 
 ---
 

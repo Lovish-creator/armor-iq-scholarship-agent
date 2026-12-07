@@ -10,8 +10,9 @@ os.environ["SCHOLARSHIP_DB_PATH"] = os.path.join(_TEST_TMP_DIR, "test_portal.db"
 os.environ["SCHOLARSHIP_UPLOAD_DIR"] = os.path.join(_TEST_TMP_DIR, "uploads")
 os.makedirs(os.environ["SCHOLARSHIP_UPLOAD_DIR"], exist_ok=True)
 
-# Enable test harness for pytest test suite
+# Enable test harness for pytest test suite and disable search cache by default
 os.environ["ENABLE_TEST_HARNESS"] = "true"
+os.environ.setdefault("LIVE_SEARCH_CACHE_TTL_SECONDS", "0")
 
 
 from mock_portal.database import get_db_connection, _ensure_schema

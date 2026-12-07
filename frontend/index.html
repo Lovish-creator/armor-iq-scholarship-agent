@@ -627,7 +627,12 @@ body.dark-theme {
 
                     <!-- Discovered Real Scholarships Panel -->
                     <div id="dash-discovered-card" class="hidden" style="margin-top:16px; border-top:1px solid var(--border-subtle); padding-top:14px;">
-                        <div class="box-heading">// DISCOVERED LIVE CANDIDATES (REAL PROVENANCE)</div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <div class="box-heading">// DISCOVERED LIVE CANDIDATES (REAL PROVENANCE)</div>
+                            <button type="button" class="btn-outline" id="btn-compare-discovered" style="font-size:0.74rem; padding:4px 10px;" onclick="compareAllDiscoveredEligibility()">
+                                📊 Compare All Eligibility
+                            </button>
+                        </div>
                         <div id="dash-discovered-list" style="display:flex; flex-direction:column; gap:8px; margin-top:8px;"></div>
                     </div>
                 </div>
@@ -677,8 +682,11 @@ body.dark-theme {
                         <option value="Uttarakhand">Uttarakhand</option>
                         <option value="West Bengal">West Bengal</option>
                     </select>
-                    <button type="button" class="btn-primary-sm" id="btn-live-search" onclick="fetchLiveScholarships()">
+                    <button type="button" class="btn-primary-sm" id="btn-live-search" onclick="fetchLiveScholarships(true)">
                         🔍 Search Live Web
+                    </button>
+                    <button type="button" class="btn-outline" onclick="compareDirectoryScholarships()">
+                        📊 Compare Eligibility
                     </button>
                     <button type="button" class="btn-outline" onclick="fetchScholarships()">
                         ↻ Refresh Catalog

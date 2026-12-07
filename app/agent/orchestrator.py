@@ -50,17 +50,22 @@ def _score_candidate(item: Dict[str, Any], intent: StudentIntent, today_iso: str
         if any(t_low in str(f).lower() or str(f).lower() in t_low or str(f).lower() in ("all", "any") for f in fields):
             score += 25
 
+    flags = item.get("criteria_flags") or {}
     inc = item.get("income_limit")
     if inc is not None:
         score += 15
         if intent.annual_income is not None:
             score += 10 if intent.annual_income <= inc else -50
+    elif flags.get("income_limit") == "not_required":
+        score += 20
 
     cgpa = item.get("min_cgpa")
     if cgpa is not None:
         score += 15
         if intent.cgpa is not None:
             score += 10 if intent.cgpa >= cgpa else -50
+    elif flags.get("min_cgpa") == "not_required":
+        score += 20
 
     if item.get("required_documents"):
         score += 10
