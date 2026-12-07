@@ -1,31 +1,26 @@
 # Real-World Problem & Security Need
 
 ## 1. The Real-World Student Challenge
-Students face a fragmented, manual, and error-prone scholarship application workflow:
-- Searching across dozens of central and state government portals.
-- Manually reading eligibility criteria and calculating income limits.
-- Preparing state domicile, income certificates, and marksheet documents.
-- Filling redundant application forms.
-- Tracking application status across multiple sites.
+Indian scholarship discovery and application spans fragmented, inconsistent portals:
+- Central schemes (National Scholarship Portal, AICTE Pragati/Saksham, UGC) and state DBT portals use varying PDF circulars and HTML tables.
+- Corporate/CSR aggregators (Buddy4Study, TATA Capital, HDFC, Reliance) publish distinct multi-track deadlines, percentage-vs-CGPA cutoffs, and document checklists.
+- Students manually match family income limits, state domiciles, course clusters, and required certificates (Aadhaar, Income, Bonafide, Marksheets) across disparate sites.
+- While AI agents can automate discovery and readiness checks, **unconstrained AI autonomy introduces both authority risk and hallucination risk**.
 
-While AI agents can automate this workflow, **unrestricted AI autonomy creates a critical security risk**.
+## 2. Two Core Failure Modes in Naive AI Agents
 
-## 2. The Core Security Problem
-When a student instructs an AI agent:
-> *"Find government scholarships I am eligible for in Punjab and apply to them."*
+### A. Authority Expansion (Scope Drift)
+When a student instructs an agent:
+> *"Find government scholarships I am eligible for in Punjab and apply."*
 
-During execution, an autonomous agent may reason:
-> *"Applying to this high-value private scholarship will maximize student funding."*
+An ungoverned agent may reason:
+> *"This private grant has a higher award; I'll apply on the student's behalf too."*
 
-Or:
-> *"Modifying the income certificate value slightly will qualify the student for an additional grant."*
+Without cryptographic intent binding, agents can exceed the scope the student authorized or invoke unintended tools.
 
-The fundamental question is: **Did the student actually authorize that action?**
+### B. Hallucinated Eligibility & Synthetic Defaults
+When a web scraper fails to find an income limit or CGPA cutoff on a real portal, naive systems often invent defaults (`min_cgpa = 0.0`, `"All India"`, or fake placeholder scholarships). That misleads real students into believing they qualify—or submitting incomplete applications that get rejected.
 
-AI agents can reason freely, but **they cannot manufacture authority**. Without an enforceable connection between user intent and tool execution, autonomous agents expand their effective authority beyond what was authorized.
-
-## 3. How ArmorIQ Resolves the Authority Problem
-ScholarShield integrates **ArmorIQ Intent Engine** directly into the tool execution path.
-- **Intent Binding**: User constraints are canonicalized into an execution plan and cryptographically signed.
-- **Short-Lived Intent Tokens**: Tools can only be executed if accompanied by a valid, signed ArmorIQ Intent Token matching the registered plan constraints.
-- **Fail-Closed Governance**: If an agent attempts an out-of-scope action, ArmorIQ returns a `BLOCK` decision, and the underlying consequential tool is **never executed**.
+## 3. How ScholarShield + ArmorIQ Resolves Both
+1. **Cryptographic Intent Governance (`ArmorIQ Cloud IAP`)**: Execution plans are captured (`capture_plan`), hashed into a Merkle root, and bound to a short-lived SECP256R1 Intent Token before tools run. Out-of-scope actions or unapproved tools trigger fail-closed `BLOCK` decisions and verified **Proof of Non-Execution**.
+2. **Strict Provenance & Fail-Closed Eligibility**: Live scraped scholarships retain verbatim evidence quotes, direct official `source_url` / `apply_url` links, and nullable unstated criteria (`null` -> `"unknown"` -> `"needs_verification"`). Nothing can auto-submit without verified eligibility, real ArmorIQ authorization, and explicit human confirmation (`POST /api/agent/approve`).

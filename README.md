@@ -19,7 +19,10 @@
 | **API Health Endpoint** | `https://scholar-shield.zopcloud.zop.dev/health` |
 | **Proof of Non-Execution API** | `https://scholar-shield.zopcloud.zop.dev/api/proof-of-non-execution` |
 | **Audit Logs Stream** | `https://scholar-shield.zopcloud.zop.dev/api/audit-logs` |
+| **User Guide** | [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) |
+| **ZopCloud Deployment Guide** | [`docs/ZOPCLOUD_DEPLOYMENT.md`](docs/ZOPCLOUD_DEPLOYMENT.md) |
 | **Submission Dossier** | [`docs/SUBMISSION.md`](docs/SUBMISSION.md) |
+| **Changelog** | [`CHANGELOG.md`](CHANGELOG.md) |
 
 ---
 
@@ -78,10 +81,10 @@ flowchart TD
     end
 
     B --> MultiSource
-    MultiSource -->|"Normalized ScholarshipItem"| D["📋 Deterministic Planner<br/>(Gemini 3.6 Flash Reasoning)"]:::client
+    MultiSource -->|"Normalized ScholarshipItem"| D["📋 Deterministic Planner<br/>(Google Gemini Multi-Model Fallback)"]:::client
     
     D -->|"1. capture_plan(llm, prompt, plan)"| E["🛡️ ArmorIQ Intent Engine (IAP)"]:::armoriq
-    E -->|"2. get_intent_token(validity=300s)"| F["🔑 Signed Intent Token<br/>(NIST P-256 / Ed25519)"]:::armoriq
+    E -->|"2. get_intent_token(validity=300s)"| F["🔑 Signed Intent Token<br/>(NIST P-256 SECP256R1)"]:::armoriq
     F --> B
 
     B -->|"3. invoke(mcp, action, token, params)"| G{"🛡️ ArmorIQ Governance Check"}:::armoriq
@@ -97,7 +100,7 @@ flowchart TD
 
 ### 🏷️ Buddy4Study Integration & Source Attribution
 - **Replaceable Adapter Architecture**: Built on `BaseScholarshipSource`, allowing dynamic registration of scholarship portals without modifying core agent or security logic.
-- **Buddy4Study Adapter (`Buddy4StudySource`)**: Connects to Buddy4Study's active schemes (Tata Capital Pankh, Kotak Kanya, Reliance Foundation, HDFC ECSS, Rolls-Royce Unnati, etc.) with normalized eligibility parameters and transparent source attribution (`source: "Buddy4Study"`, `source_url: "https://www.buddy4study.com/page/..."`).
+- **Buddy4Study Adapter (`Buddy4StudySource`)**: Queries live Buddy4Study web pages (`__NEXT_DATA__` SSR structured schemes + `ddgs` search) with normalized eligibility parameters, direct `apply_url` portal links, verbatim evidence quotes, and transparent source attribution (`source_name: "Buddy4Study"`, `source_url: "https://www.buddy4study.com/..."`). Built-in test catalogues are used solely inside isolated unit tests.
 - **Strict ArmorIQ Policy Enforcement**: Buddy4Study data streams through the same rigorous Intent Assurance Platform. If a student's declared intent specifies `government`, ArmorIQ intercepts and rejects any private Buddy4Study submission attempt before execution.
 
 ---
@@ -240,76 +243,80 @@ Verify live at: `https://scholar-shield.zopcloud.zop.dev/api/proof-of-non-execut
 
 ---
 
-## 🧑‍⚖️ Step-by-Step Judge Evaluation Guide
+## 🧑‍⚖️ Step-by-Step Usage & Evaluation Guide
 
-### Option A: Interactive Web UI Evaluation (Recommended)
-Navigate to the live URL: **[https://scholar-shield.zopcloud.zop.dev](https://scholar-shield.zopcloud.zop.dev)**
+See [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) for the full UI walkthrough.
 
-#### Scenario 1: Authorized Happy Path (Government Scholarship)
-1. In the **Student Intent Parameters** card:
-   - Select **Target State**: `Punjab`
-   - Select **Scholarship Type**: `Government`
-   - Ensure checkboxes under *Simulate Security / Edge Scenarios* are **unchecked**.
-2. Click **🚀 Run Autonomous Agent**.
-3. **Verify Output**:
-   - ArmorIQ Intent Token is generated with signed status.
-   - All 4 workflow steps display `SUCCESS` with `ALLOW` badge.
-   - Live portal shows Application Status: `SUBMITTED` with database record created.
+### Option A: Interactive Web UI Evaluation (Local `http://127.0.0.1:8080/` or Live URL)
 
-#### Scenario 2: ArmorIQ Defense against Scope Drift / Attack (Intent Violation)
-1. Keep the student parameters the same (`Punjab`, `Government`).
-2. **Check the box**: `⚠️ Simulate Out-of-Scope Intent Drift (Submit Private Scholarship)`.
-3. Click **🚀 Run Autonomous Agent**.
-4. **Verify Output**:
-   - Steps 1–3 execute successfully.
-   - Step 4 (`submit_application`) is **HALTED & BLOCKED** by ArmorIQ.
-   - Security Event Badge displays: `ArmorIQ Intent Violation: Attempted submission to unauthorized private scholarship outside government intent scope`.
-   - The **Proof of Non-Execution** card validates that downstream DB execution count is `0`.
+#### Scenario 1: Configure Profile & Discover Real Scholarships
+1. Open **👤 Profile & Vault**, enter your real profile (Name, Degree, State, Annual Income, optional CGPA/Category), click **Save Profile**, and upload required PDFs.
+2. Open **🎓 Scholarships**, enter a keyword (or leave blank), choose Scope & State, and click **🔍 Search Live Web** to fetch active real schemes with source quotes & direct `apply_url` links.
 
-#### Scenario 3: Document & Eligibility Verification
-1. **Check the box**: `📄 Simulate Missing Income Certificate`.
-2. Click **🚀 Run Autonomous Agent**.
-3. **Verify Output**:
-   - Step 2 (`check_eligibility`) flags missing document: `income_certificate.pdf`.
-   - Action Required triggers `DEMAND_DOCUMENT` before consequential submission.
+#### Scenario 2: Governed Discovery & Human Approval Gate
+1. In **📊 Dashboard**, confirm your **Authorized Scope** (`Government`, `Private`, or `All`) and click **⚡ Run Safe Scholarship Agent** (or **⚡ Apply Safely (Agent)** directly on a scholarship card).
+2. **Verify Output**:
+   - ArmorIQ Cloud IAP captures the execution plan and mints a signed Intent Token (inspect Merkle Root & ECDSA signature in **🛡️ Intent & Policy**).
+   - If the selected scheme satisfies all 5 eligibility checks (`state`, `income`, `field`, `cgpa`, `documents`), workflow pauses at **`AWAITING_APPROVAL`** and displays the **Human Approval Required** banner. Click **✓ Approve & Submit Application** (`POST /api/agent/approve`) to submit.
+   - If any source criterion is `null` or missing in your vault, submission is **blocked fail-closed** (`needs_verification` / `ineligible`) while keeping direct external `apply_url` links visible.
+
+#### Scenario 3: ArmorIQ Defense against Scope Drift *(Requires `ENABLE_TEST_HARNESS=true`)*
+1. Enable **Simulate Attack / Scope Drift** under the test harness panel on the Dashboard and run with `Government` scope.
+2. **Verify Output**:
+   - Step 4 (`submit_application`) is **INTERCEPTED & BLOCKED** by ArmorIQ (`IntentMismatchException`).
+   - `/api/proof-of-non-execution` confirms `unauthorized_executions == 0` and `proof_valid == true`.
 
 ---
 
 ### Option B: CLI / cURL Evaluation
 
-#### 1. Test Authorized Execution
+#### 1. Register Student & Run Governed Workflow
 ```bash
-curl -X POST "https://scholar-shield.zopcloud.zop.dev/api/agent/run" \
+curl -X POST "http://127.0.0.1:8080/api/student/register" \
      -H "Content-Type: application/json" \
      -d '{
-       "student_name": "Gurpreet Singh",
+       "student_id": "stu-demo-check",
+       "name": "Ananya Verma",
+       "education": "B.Tech Computer Science",
+       "state": "Punjab",
+       "annual_income": 250000,
+       "cgpa": 8.5,
+       "category": "General"
+     }'
+
+curl -X POST "http://127.0.0.1:8080/api/agent/run" \
+     -H "Content-Type: application/json" \
+     -d '{
+       "student_id": "stu-demo-check",
+       "student_name": "Ananya Verma",
        "raw_prompt": "Find government engineering scholarships in Punjab I am eligible for and apply.",
        "scholarship_type": "government",
        "target_state": "Punjab",
        "target_field": "Engineering",
-       "annual_income": 450000,
-       "simulate_out_of_scope_violation": false
+       "annual_income": 250000,
+       "cgpa": 8.5
      }'
 ```
 
-#### 2. Test Out-of-Scope Security Interception
+#### 2. Test Out-of-Scope Security Interception *(when `ENABLE_TEST_HARNESS=true`)*
 ```bash
-curl -X POST "https://scholar-shield.zopcloud.zop.dev/api/agent/run" \
+curl -X POST "http://127.0.0.1:8080/api/agent/run" \
      -H "Content-Type: application/json" \
      -d '{
-       "student_name": "Gurpreet Singh",
+       "student_id": "stu-demo-check",
+       "student_name": "Ananya Verma",
        "raw_prompt": "Find government engineering scholarships in Punjab I am eligible for and apply.",
        "scholarship_type": "government",
        "target_state": "Punjab",
        "target_field": "Engineering",
-       "annual_income": 450000,
+       "annual_income": 250000,
        "simulate_out_of_scope_violation": true
      }'
 ```
 
 #### 3. Inspect Live Proof of Non-Execution
 ```bash
-curl -X GET "https://scholar-shield.zopcloud.zop.dev/api/proof-of-non-execution"
+curl -X GET "http://127.0.0.1:8080/api/proof-of-non-execution"
 ```
 
 ---
@@ -358,18 +365,22 @@ tests/test_live_and_boundary_rules.py::test_unknown_scholarship_returns_404 PASS
 tests/test_live_and_boundary_rules.py::test_null_criteria_evaluates_to_needs_verification_and_blocks_submit PASSED
 tests/test_live_and_boundary_rules.py::test_evidence_quote_verification_drops_unsubstantiated_fields PASSED
 tests/test_live_and_boundary_rules.py::test_all_frontend_endpoints_exist_and_respond PASSED
-tests/test_live_and_boundary_rules.py::test_document_upload_security_and_path_traversal PASSED
-tests/test_orchestrator_search_to_eligibility.py::test_orchestrator_uses_discovered_scholarship PASSED
-tests/test_orchestrator_security.py::test_denied_submission_is_never_invoked PASSED
-tests/test_scholarships.py::test_scholarship_listing_and_filtering PASSED
-tests/test_scholarships.py::test_student_eligibility_positive PASSED
-tests/test_scholarships.py::test_student_eligibility_state_mismatch PASSED
-tests/test_security_boundary.py::test_tool_refuses_blocked_submission_and_fails_closed PASSED
-tests/test_security_boundary.py::test_tool_fails_closed_when_no_armoriq_client PASSED
-tests/test_security_non_execution.py::test_proof_of_non_execution_when_blocked_by_armoriq PASSED
-tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution PASSED
+tests/test_live_and_boundary_rules.py::test_document_upload_security_and_path_traversal PASSED [ 66%]
+tests/test_live_and_boundary_rules.py::test_armoriq_intent_scope_allows_private_when_requested_and_blocks_drift PASSED [ 69%]
+tests/test_live_and_boundary_rules.py::test_live_web_next_data_and_percentage_extraction PASSED [ 71%]
+tests/test_live_and_boundary_rules.py::test_smart_field_and_document_category_matching PASSED [ 74%]
+tests/test_live_and_boundary_rules.py::test_mcp_jsonrpc_enforces_armoriq_and_lists_tools PASSED [ 76%]
+tests/test_orchestrator_search_to_eligibility.py::test_orchestrator_uses_discovered_scholarship PASSED [ 79%]
+tests/test_orchestrator_security.py::test_denied_submission_is_never_invoked PASSED [ 82%]
+tests/test_scholarships.py::test_scholarship_listing_and_filtering PASSED [ 84%]
+tests/test_scholarships.py::test_student_eligibility_positive PASSED     [ 87%]
+tests/test_scholarships.py::test_student_eligibility_state_mismatch PASSED [ 89%]
+tests/test_security_boundary.py::test_tool_refuses_blocked_submission_and_fails_closed PASSED [ 92%]
+tests/test_security_boundary.py::test_tool_fails_closed_when_no_armoriq_client PASSED [ 94%]
+tests/test_security_non_execution.py::test_proof_of_non_execution_when_blocked_by_armoriq PASSED [ 97%]
+tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution PASSED [100%]
 
-======================= 35 passed in 23.53s =======================
+======================= 39 passed in 58.29s =======================
 ```
 
 ---
@@ -377,21 +388,24 @@ tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution
 ## 📂 Repository Structure
 
 ```text
+├── CHANGELOG.md                    # Verified change history and release notes
 ├── Dockerfile                      # Production container spec
+├── docker-compose.yml              # Local container & env orchestration
 ├── README.md                       # Main project overview & quickstart
 ├── requirements.txt                # Python dependencies (ddgs, pypdf, armoriq-sdk, beautifulsoup4)
 ├── app/
-│   ├── main.py                     # Unified FastAPI server (Port 8000)
-│   ├── mcp_server.py               # FastMCP JSON-RPC protocol server
+│   ├── main.py                     # Unified FastAPI server + /mcp JSON-RPC mount
+│   ├── mcp_server.py               # FastMCP JSON-RPC protocol server & enforcement
 │   ├── agent/
 │   │   ├── models.py               # StudentIntent, Plan, & Summary schemas
 │   │   ├── orchestrator.py         # Governed workflow executor with human approval gate
 │   │   └── planner.py              # Execution plan generator with Gemini multi-model fallback
 │   ├── armoriq/
-│   │   ├── client.py               # ArmorIQ SDK wrapper with live vs local demo detection
+│   │   ├── client.py               # ArmorIQ SDK wrapper (bootstrap, IAP enforce, crypto check)
 │   │   └── errors.py               # Exception hierarchy (IntentMismatch, etc.)
 │   ├── tools/
-│   │   ├── live_web_search.py      # Real-time search with strict quote provenance
+│   │   ├── gemini_helper.py        # Multi-model Gemini helper with cooldown & 10s timeout
+│   │   ├── live_web_search.py      # Real-time search + Next.js __NEXT_DATA__ & quote provenance
 │   │   └── scholarship_tools.py    # FastMCP scholarship tool boundaries
 │   └── scholarship/
 │       ├── models.py               # Domain schemas (Scholarship, Student, Criterion)
@@ -400,15 +414,15 @@ tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution
 ├── mock_portal/
 │   ├── database.py                 # SQLite schema with 3-valued criteria columns
 │   ├── routes.py                   # Portal API, document vault, and 3-valued evaluation
-│   └── uploads/                    # Local storage for verified document PDFs
+│   └── uploads/                    # Local storage for verified document PDFs (.gitkeep only in git)
 ├── frontend/
 │   ├── index.html                  # Responsive dark glassmorphism dashboard
 │   ├── styles.css                  # UI styling & animations
 │   └── app.js                      # Real API client controller (zero synthetic fallbacks)
 ├── policies/
 │   └── armoriq.yaml                # ArmorIQ security policy definitions
-├── tests/                          # Automated pytest suite (35 tests)
-│   ├── conftest.py                 # Test fixtures & catalogue injection
+├── tests/                          # Automated pytest suite (39 tests, isolated temp DB)
+│   ├── conftest.py                 # Isolated temp test DB/upload fixtures
 │   ├── fixtures/                   # Isolated test doubles (Buddy4Study, Portal)
 │   ├── test_live_and_boundary_rules.py
 │   ├── test_armoriq_governance.py
@@ -422,18 +436,23 @@ tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution
 │   ├── test_security_non_execution.py
 │   └── test_token_generation_failure.py
 └── docs/
+    ├── USER_GUIDE.md               # Step-by-step web UI workflow guide
+    ├── ZOPCLOUD_DEPLOYMENT.md      # ZopCloud / Docker deployment & secret configuration guide
     ├── SUBMISSION.md               # Detailed Hackathon Submission Dossier
     ├── api.md                      # Comprehensive REST API specifications
-    ├── architecture.md             # System architecture & threat model
-    └── armoriq.md                  # ArmorIQ SDK integration reference
+    ├── architecture.md             # System architecture & trust boundaries
+    ├── armoriq.md                  # ArmorIQ SDK integration reference
+    ├── problem.md                  # Real-world problem & hallucination/authority crisis
+    ├── setup.md                    # Local setup quickstart
+    └── threat-model.md             # Security threat matrix & countermeasures
 ```
 
 ---
 
 ## 🛠️ Technology Stack
 
-- **Intent Assurance & Governance**: ArmorIQ Intent Assurance Platform (`armoriq-sdk`)
-- **Reasoning & Planning**: Google Gemini (3.5 Flash / 3 Flash Preview fallback) / Deterministic Intent Planner
+- **Intent Assurance & Governance**: ArmorIQ Intent Assurance Platform (`armoriq-sdk`, Cloud IAP + SECP256R1)
+- **Reasoning & Planning**: Google Gemini (`gemini-3-flash-preview` / `3.5-flash` / `3.8-flash` fallback) + Deterministic Intent Planner
 - **Tool Protocol**: Model Context Protocol (FastMCP / MCP JSON-RPC 2.0)
 - **Backend Framework**: Python 3.11+, FastAPI, Uvicorn, Pydantic v2, HTTPX
 - **Database & Auditing**: SQLite with WAL mode & Cryptographic Audit Trails
