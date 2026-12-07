@@ -1,6 +1,14 @@
 import os
 import json
+import shutil
+import tempfile
 import pytest
+
+# Isolate test suite completely from production SQLite DB & uploads directory
+_TEST_TMP_DIR = tempfile.mkdtemp(prefix="scholarshield_test_")
+os.environ["SCHOLARSHIP_DB_PATH"] = os.path.join(_TEST_TMP_DIR, "test_portal.db")
+os.environ["SCHOLARSHIP_UPLOAD_DIR"] = os.path.join(_TEST_TMP_DIR, "uploads")
+os.makedirs(os.environ["SCHOLARSHIP_UPLOAD_DIR"], exist_ok=True)
 
 # Enable test harness for pytest test suite
 os.environ["ENABLE_TEST_HARNESS"] = "true"
@@ -9,6 +17,12 @@ os.environ["ENABLE_TEST_HARNESS"] = "true"
 from mock_portal.database import get_db_connection, _ensure_schema
 from tests.fixtures.scholarships import TEST_CATALOGUE_SCHOLARSHIPS
 from app.scholarship.sources.buddy4study import Buddy4StudySource
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cleanup_test_temp_dir():
+    yield
+    shutil.rmtree(_TEST_TMP_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

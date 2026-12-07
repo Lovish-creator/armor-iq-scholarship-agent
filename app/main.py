@@ -2,6 +2,7 @@ import os
 import yaml
 import uvicorn
 import httpx
+from contextlib import asynccontextmanager
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -18,18 +19,30 @@ from typing import Optional, Dict, Any, List
 from app.agent.models import StudentIntent, AgentRunSummary
 from app.agent.orchestrator import ScholarshipAgentOrchestrator
 from app.scholarship.service import ScholarshipService
-from app.mcp_server import TOOL_DEFINITIONS
+from app.mcp_server import TOOL_DEFINITIONS, process_mcp_jsonrpc
 from mock_portal.routes import router as portal_router, persist_scholarship_record
 from mock_portal.database import init_db as portal_init_db, get_db_connection
+
+# Standardized port
+PORT = int(os.getenv("PORT", "8000"))
+
+# Initialize Orchestrator & Services
+orchestrator = ScholarshipAgentOrchestrator()
+service = ScholarshipService(base_url=f"http://127.0.0.1:{PORT}")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    portal_init_db()
+    yield
+
 
 app = FastAPI(
     title="ScholarShield Intent-Governed Scholarship Agent",
     description="Backend orchestrating student intent, ArmorIQ governance, and MCP tool execution",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
-
-# Standardized port
-PORT = int(os.getenv("PORT", "8000"))
 
 # Static files
 app.mount("/static", StaticFiles(directory="frontend"), name="static")
@@ -49,16 +62,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize Orchestrator & Services
-orchestrator = ScholarshipAgentOrchestrator()
-service = ScholarshipService(base_url=f"http://127.0.0.1:{PORT}")
-
 # Mount portal router (single-port architecture)
 app.include_router(portal_router)
-
-@app.on_event("startup")
-def startup_db():
-    portal_init_db()
 
 
 # ============================================================
@@ -76,6 +81,9 @@ class WorkflowRunRequest(BaseModel):
     category: Optional[str] = None
     cgpa: Optional[float] = None
     scholarship_id: Optional[str] = None
+    requires_human_approval_before_submit: bool = True
+    simulate_out_of_scope_violation: bool = False
+    simulate_missing_document: bool = False
 
 
 class ApprovalRequest(BaseModel):
@@ -152,7 +160,7 @@ def get_system_status():
         "armoriq_configured": bool(orchestrator.armoriq.api_key),
         "test_harness": os.getenv("ENABLE_TEST_HARNESS", "false").lower() in ("1", "true", "yes"),
         "gemini_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
-        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        "gemini_model": getattr(orchestrator.planner, "last_model_used", None) or os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
     }
 
 
@@ -179,6 +187,7 @@ def search_live_scholarships(
 
         reason = orchestrator.web_search_tool.last_reason
         return {
+            "results": discovered,
             "scholarships": discovered,
             "count": len(discovered),
             "reason": reason
@@ -205,11 +214,15 @@ def run_agent_workflow(req: WorkflowRunRequest):
         category=req.category,
         cgpa=req.cgpa,
         scholarship_id=req.scholarship_id,
-        requires_human_approval_before_submit=True
+        requires_human_approval_before_submit=req.requires_human_approval_before_submit,
     )
 
     try:
-        summary = orchestrator.run_agent_workflow(intent=intent)
+        summary = orchestrator.run_agent_workflow(
+            intent=intent,
+            simulate_out_of_scope_violation=req.simulate_out_of_scope_violation,
+            simulate_missing_document=req.simulate_missing_document,
+        )
         return summary
     except HTTPException:
         raise
@@ -263,6 +276,7 @@ def approve_and_submit_application(req: ApprovalRequest):
                 "student_id": req.student_id,
                 "scholarship_id": req.scholarship_id,
                 "application_id": req.application_id,
+                "scholarship_type": el_res.get("scholarship_type"),
             },
             user_email=f"{req.student_id}@scholarshield.local"
         )
@@ -329,6 +343,16 @@ def get_mcp_tools():
         "server": "scholarship",
         "tools": TOOL_DEFINITIONS
     }
+
+
+@app.post("/mcp")
+async def single_port_mcp_jsonrpc(request: Request):
+    data = await request.json()
+    return await process_mcp_jsonrpc(
+        data,
+        armoriq_client=orchestrator.armoriq,
+        mcp_tools=orchestrator.tools,
+    )
 
 
 if __name__ == "__main__":

@@ -2,10 +2,12 @@ import json
 import uvicorn
 from fastapi import FastAPI, Request
 from typing import Any, Dict, Optional, List
+from app.armoriq.client import ArmorIQWrapperClient
 from app.tools.scholarship_tools import ScholarshipMCPTools
 
 app = FastAPI(title="Scholarship MCP Server", version="1.0.0")
-tools = ScholarshipMCPTools()
+_armoriq = ArmorIQWrapperClient()
+tools = ScholarshipMCPTools(armoriq_client=_armoriq)
 
 TOOL_DEFINITIONS = [
     {
@@ -59,10 +61,13 @@ TOOL_DEFINITIONS = [
     }
 ]
 
-@app.post("/mcp")
-@app.post("/")
-async def handle_mcp_jsonrpc(request: Request):
-    data = await request.json()
+async def process_mcp_jsonrpc(
+    data: Dict[str, Any],
+    armoriq_client: Optional[ArmorIQWrapperClient] = None,
+    mcp_tools: Optional[ScholarshipMCPTools] = None,
+) -> Dict[str, Any]:
+    active_armoriq = armoriq_client or _armoriq
+    active_tools = mcp_tools or tools
     req_id = data.get("id", 1)
     method = data.get("method")
     params = data.get("params", {})
@@ -94,13 +99,29 @@ async def handle_mcp_jsonrpc(request: Request):
 
         try:
             if action == "search_scholarships":
-                res = tools.search_scholarships(**arguments)
+                res = active_tools.search_scholarships(**arguments)
             elif action == "check_eligibility":
-                res = tools.check_eligibility(**arguments)
+                res = active_tools.check_eligibility(**arguments)
             elif action == "prepare_application":
-                res = tools.prepare_application(**arguments)
+                res = active_tools.prepare_application(**arguments)
             elif action == "submit_application":
-                res = tools.submit_application(**arguments)
+                gov = active_armoriq.invoke(
+                    mcp="scholarship",
+                    action="submit_application",
+                    intent_token=arguments.get("intent_token"),
+                    params={
+                        "student_id": arguments.get("student_id"),
+                        "scholarship_id": arguments.get("scholarship_id"),
+                    },
+                )
+                if gov.get("decision") != "ALLOW":
+                    raise PermissionError(gov.get("error") or "ArmorIQ denied MCP submit_application.")
+                res = active_tools.submit_application(
+                    student_id=arguments["student_id"],
+                    scholarship_id=arguments["scholarship_id"],
+                    intent_token=arguments["intent_token"],
+                    armoriq_decision="ALLOW",
+                )
             else:
                 return {
                     "jsonrpc": "2.0",
@@ -131,6 +152,13 @@ async def handle_mcp_jsonrpc(request: Request):
         "id": req_id,
         "result": {}
     }
+
+
+@app.post("/mcp")
+@app.post("/")
+async def handle_mcp_jsonrpc(request: Request):
+    data = await request.json()
+    return await process_mcp_jsonrpc(data)
 
 if __name__ == "__main__":
     uvicorn.run("app.mcp_server:app", host="127.0.0.1", port=9000, log_level="info")

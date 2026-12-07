@@ -6,16 +6,21 @@ from typing import List, Dict, Any, Optional
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scholarship_portal.db")
 DB_PATH = os.getenv("SCHOLARSHIP_DB_PATH", DEFAULT_DB_PATH)
 
-_initialized = False
+_initialized_paths = set()
+
+
+def _resolve_db_path() -> str:
+    return os.getenv("SCHOLARSHIP_DB_PATH", DEFAULT_DB_PATH)
 
 
 def get_db_connection():
-    global _initialized
-    conn = sqlite3.connect(DB_PATH, timeout=15.0)
+    db_path = _resolve_db_path()
+    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    if not _initialized:
+    if db_path not in _initialized_paths:
         _ensure_schema(conn)
-        _initialized = True
+        _initialized_paths.add(db_path)
     return conn
 
 
@@ -58,7 +63,8 @@ def _ensure_schema(conn):
             provider TEXT,
             description TEXT,
             fetched_at TEXT,
-            evidence_json TEXT
+            evidence_json TEXT,
+            apply_url TEXT
         )
     """)
 
@@ -97,10 +103,19 @@ def _ensure_schema(conn):
         ("source_name", "TEXT"),
         ("source_url", "TEXT"),
         ("provider", "TEXT"),
-        ("description", "TEXT")
+        ("description", "TEXT"),
+        ("apply_url", "TEXT")
     ]:
         try:
             cursor.execute(f"ALTER TABLE scholarships ADD COLUMN {col[0]} {col[1]}")
+        except Exception:
+            pass
+
+    for col in [
+        ("email", "TEXT"),
+    ]:
+        try:
+            cursor.execute(f"ALTER TABLE students ADD COLUMN {col[0]} {col[1]}")
         except Exception:
             pass
 

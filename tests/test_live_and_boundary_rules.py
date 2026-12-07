@@ -193,3 +193,197 @@ def test_document_upload_security_and_path_traversal():
     assert "/" not in uploaded_name
     assert "\\" not in uploaded_name
     assert uploaded_name.endswith(".pdf")
+
+
+def test_armoriq_intent_scope_allows_private_when_requested_and_blocks_drift(monkeypatch):
+    """Verify ArmorIQ respects user's private/all scope while still blocking private drift under govt plans."""
+    from app.armoriq.client import ArmorIQWrapperClient
+
+    monkeypatch.setenv("ARMORIQ_MODE", "demo")
+    wrapper = ArmorIQWrapperClient()
+    wrapper.demo_mode = True
+
+    # Case 1: User requested 'private' -> private scholarship allowed
+    prv_plan = wrapper.capture_plan(
+        llm="gemini-3.5-flash",
+        prompt="Apply for private STEM scholarships in India",
+        plan={
+            "goal": "Apply for private scholarship",
+            "constraints": {"scholarship_type": "private", "target_state": "Punjab"},
+            "steps": [{"action": "submit_application", "tool": "scholarship", "inputs": {"scholarship_type": "private", "state": "Punjab"}}],
+        },
+    )
+    prv_tok = wrapper.get_intent_token(prv_plan, validity_seconds=120)
+    res_allow = wrapper.invoke(
+        mcp="scholarship",
+        action="submit_application",
+        intent_token=prv_tok,
+        params={"student_id": "stu-test", "scholarship_id": "SCH-PRV-TEST", "scholarship_type": "private", "state": "All India"},
+    )
+    assert res_allow["decision"] == "ALLOW"
+
+    # Case 2: User requested 'government' -> private scholarship drift MUST BLOCK
+    gov_plan = wrapper.capture_plan(
+        llm="gemini-3.5-flash",
+        prompt="Apply only for government scholarships in Punjab",
+        plan={
+            "goal": "Apply for government scholarship",
+            "constraints": {"scholarship_type": "government", "target_state": "Punjab"},
+            "steps": [{"action": "submit_application", "tool": "scholarship", "inputs": {"scholarship_type": "government", "state": "Punjab"}}],
+        },
+    )
+    gov_tok = wrapper.get_intent_token(gov_plan, validity_seconds=120)
+    res_block = wrapper.invoke(
+        mcp="scholarship",
+        action="submit_application",
+        intent_token=gov_tok,
+        params={"student_id": "stu-test", "scholarship_id": "SCH-PRV-GLOBAL-03", "scholarship_type": "private", "state": "All India"},
+    )
+    assert res_block["decision"] == "BLOCK"
+
+
+def test_live_web_next_data_and_percentage_extraction(monkeypatch):
+    """Verify Buddy4Study __NEXT_DATA__ structured extractor and percentage->CGPA regex keep verbatim evidence."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    tool = LiveWebScholarshipSearchTool()
+
+    sample_text = (
+        "Applicants must have secured minimum 65% marks in Class 12 and "
+        "annual family income must not exceed Rs. 3,00,000 from all sources. Apply before 31-12-2026."
+    )
+    parsed = tool._regex_extract_with_evidence(
+        text=sample_text,
+        title="Merit Engineering Scholarship 2026",
+        inferred_type="government",
+        state="Punjab",
+        field="Engineering",
+    )
+    assert parsed["income_limit"] == 300000
+    assert parsed["min_cgpa"] == 6.5
+    assert parsed["deadline"] == "2026-12-31"
+    assert "65%" in (parsed["evidence"].get("min_cgpa") or "")
+
+    next_payload = json.dumps({
+        "props": {
+            "pageProps": {
+                "scholarship": {
+                    "brandPage": {
+                        "name": "HDFC Bank Parivartan",
+                        "scholarships": [
+                            {
+                                "scholarshipId": 999001,
+                                "title": "HDFC Bank Parivartan ECSS Programme 2026",
+                                "slug": "hdfc-bank-parivartan-ecss-programme-2026",
+                                "scholarshipType": "Private",
+                                "deadline": "2027-03-31",
+                                "benefits": "<p>INR 50,000 per annum scholarship assistance</p>",
+                                "eligibility": "<p>Students pursuing B.Tech or Undergraduate courses across India with annual family income less than or equal to INR 2,50,000 and at least 55% marks.</p>",
+                                "requiredDocument": "<ul><li>Aadhaar Card</li><li>Income Certificate</li><li>Previous Year Marksheet</li></ul>",
+                                "applyLink": "https://www.buddy4study.com/application/HDFC99/instruction",
+                            }
+                        ],
+                    }
+                }
+            }
+        }
+    })
+    items = tool._extract_from_buddy4study_next_data(
+        raw_json=next_payload,
+        source_url="https://www.buddy4study.com/page/hdfc-parivartan",
+        now_iso="2026-12-07T00:00:00Z",
+        state=None,
+        field="Engineering",
+    )
+    assert len(items) == 1
+    item = items[0]
+    assert item["scholarship_type"] == "private"
+    assert item["income_limit"] == 250000
+    assert item["deadline"] == "2027-03-31"
+    assert item["apply_url"] == "https://www.buddy4study.com/application/HDFC99/instruction"
+    assert item["amount"] == 50000
+    assert item["required_documents"] == ["Aadhaar Card", "Income Certificate", "Previous Year Marksheet"]
+
+
+def test_smart_field_and_document_category_matching():
+    """Verify real-world academic field synonyms and canonical Indian doc matching while failing closed on mismatches."""
+    from mock_portal.routes import persist_scholarship_record
+
+    persist_scholarship_record({
+        "scholarship_id": "SCH-TEST-SYN-01",
+        "name": "Real Category Engineering Aid 2026",
+        "scholarship_type": "government",
+        "provider": "Dept of Higher Education",
+        "eligible_states": ["All India"],
+        "eligible_fields": ["Engineering", "B.Tech"],
+        "income_limit": 500000,
+        "min_cgpa": 6.5,
+        "amount": 40000,
+        "deadline": "2027-01-31",
+        "required_documents": ["Aadhaar Card", "Income Certificate", "Class 12 Marksheet"],
+        "source_name": "scholarships.gov.in",
+        "source_url": "https://scholarships.gov.in/test-syn",
+        "fetched_at": "2026-12-07T00:00:00Z",
+        "evidence": {"raw_quote": "For Engineering/B.Tech students."},
+    })
+
+    # Matching Computer Science student with synonym doc filenames
+    r_ok_stu = client.post("/api/student/register", json={
+        "student_id": "stu-syn-ok",
+        "name": "Meera Nair",
+        "education": "Computer Science",
+        "state": "Kerala",
+        "annual_income": 280000,
+        "cgpa": 8.1,
+    })
+    assert r_ok_stu.status_code == 200
+    conn = get_db_connection()
+    conn.execute(
+        "UPDATE students SET documents_json = ? WHERE student_id = ?",
+        (json.dumps(["my_aadhar_card.pdf", "family_income_proof.pdf", "12th_marksheet_2025.pdf"]), "stu-syn-ok"),
+    )
+    conn.commit()
+    conn.close()
+
+    res_elig = check_eligibility(EligibilityCheckRequest(student_id="stu-syn-ok", scholarship_id="SCH-TEST-SYN-01"))
+    assert res_elig["verdict"] == "eligible"
+    assert res_elig["is_eligible"] is True
+
+    # Non-matching Medical student with missing docs MUST fail closed
+    client.post("/api/student/register", json={
+        "student_id": "stu-syn-fail",
+        "name": "Arjun Rao",
+        "education": "Medical MBBS",
+        "state": "Kerala",
+        "annual_income": 280000,
+        "cgpa": 8.1,
+    })
+    res_inelig = check_eligibility(EligibilityCheckRequest(student_id="stu-syn-fail", scholarship_id="SCH-TEST-SYN-01"))
+    assert res_inelig["verdict"] == "ineligible"
+    assert res_inelig["is_eligible"] is False
+    assert res_inelig["criteria"]["field"]["status"] == "fail"
+    assert res_inelig["criteria"]["documents"]["status"] == "fail"
+
+
+def test_mcp_jsonrpc_enforces_armoriq_and_lists_tools():
+    """Verify unified /mcp JSON-RPC endpoint lists tools and blocks submit_application without valid ArmorIQ token."""
+    r_list = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+    assert r_list.status_code == 200
+    tools_list = r_list.json()["result"]["tools"]
+    assert any(t["name"] == "submit_application" for t in tools_list)
+
+    r_call = client.post("/mcp", json={
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "scholarship.submit_application",
+            "arguments": {
+                "student_id": "student-demo-001",
+                "scholarship_id": "SCH-GOV-PB-01",
+                "intent_token": "forged-token-999",
+            },
+        },
+    })
+    assert r_call.status_code == 200
+    assert r_call.json()["result"]["isError"] is True

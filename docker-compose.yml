@@ -10,6 +10,8 @@ services:
       - PORT=8000
       - ARMORIQ_API_KEY=${ARMORIQ_API_KEY}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3-flash-preview}
+      - ARMORIQ_MODE=${ARMORIQ_MODE:-real}
       - SINGLE_PORT=true
       - PORTAL_BASE_URL=http://127.0.0.1:8000
     restart: unless-stopped

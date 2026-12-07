@@ -62,22 +62,31 @@ class Buddy4StudySource(BaseScholarshipSource):
                 results.append(item)
             return results
 
-        # Live web discovery targeted at buddy4study.com
-        search_q = f"site:buddy4study.com {query or ''} {field or ''} {state or ''}".strip()
+        # Live web discovery targeted at active scholarship portals (without site: operator for DDGS reliability)
+        type_tok = scholarship_type if scholarship_type and scholarship_type.lower() != "all" else ""
+        if query:
+            search_q = f"{query} buddy4study" if (not type_tok or type_tok.lower() == "private") and "buddy4study" not in query.lower() else query
+        else:
+            search_q = " ".join(p for p in ["buddy4study", type_tok, field, state, "scholarship"] if p).strip()
         raw_items = self._search_tool.search_live_web(
             query=search_q,
             state=state,
             field=field,
-            scholarship_type="private"
+            scholarship_type=scholarship_type or "all"
         )
 
         results = []
         for r in raw_items:
             url = r.get("source_url", "")
-            if "buddy4study.com" in url:
+            src = r.get("source_name", "")
+            if "buddy4study.com" in url or "buddy4study" in src.lower():
                 r["source_name"] = "Buddy4Study"
                 r["source"] = "Buddy4Study"
-                r["scholarship_type"] = "private"
+                if not r.get("scholarship_type"):
+                    r["scholarship_type"] = "private"
+                if scholarship_type and scholarship_type.lower() != "all":
+                    if r["scholarship_type"].lower() != scholarship_type.lower():
+                        continue
                 results.append(ScholarshipItem(**r))
 
         return results

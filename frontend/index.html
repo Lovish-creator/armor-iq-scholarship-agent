@@ -453,7 +453,10 @@ body.dark-theme {
                                 <span class="card-subtitle">Preferences authorized for the AI agent</span>
                             </div>
                         </div>
-                        <span class="security-chip" id="agent-state-badge">Ready</span>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <button type="button" class="btn-outline" style="font-size:0.75rem; padding:5px 10px;" onclick="openOrderModal()">✏️ Configure</button>
+                            <span class="security-chip" id="agent-state-badge">Ready</span>
+                        </div>
                     </div>
 
                     <div class="preferences-box">
@@ -477,6 +480,20 @@ body.dark-theme {
                             <div class="pill-item">
                                 <span class="pill-label">Income Limit:</span>
                                 <span class="pill-val" id="dash-target-income">Not Set</span>
+                            </div>
+                        </div>
+                        <div class="form-row-2" style="margin-top:12px;">
+                            <div class="form-field">
+                                <label style="font-size:0.72rem; color:var(--text-muted);">Authorized Scope</label>
+                                <select id="dash-type-select" class="select-input" onchange="onDashboardScopeChange()">
+                                    <option value="government" selected>Government Schemes</option>
+                                    <option value="private">Private / Corporate Grants</option>
+                                    <option value="all">All Verified Schemes</option>
+                                </select>
+                            </div>
+                            <div class="form-field">
+                                <label style="font-size:0.72rem; color:var(--text-muted);">Custom Agent Instruction (Optional)</label>
+                                <input type="text" id="dash-prompt-input" class="text-input" placeholder="e.g. Find B.Tech scholarships with open deadlines" oninput="onDashboardScopeChange()">
                             </div>
                         </div>
                     </div>
@@ -607,6 +624,12 @@ body.dark-theme {
                             <span>Ready to search. Click <strong>"Run Safe Scholarship Agent"</strong> to watch the AI find and evaluate scholarships in real time.</span>
                         </div>
                     </div>
+
+                    <!-- Discovered Real Scholarships Panel -->
+                    <div id="dash-discovered-card" class="hidden" style="margin-top:16px; border-top:1px solid var(--border-subtle); padding-top:14px;">
+                        <div class="box-heading">// DISCOVERED LIVE CANDIDATES (REAL PROVENANCE)</div>
+                        <div id="dash-discovered-list" style="display:flex; flex-direction:column; gap:8px; margin-top:8px;"></div>
+                    </div>
                 </div>
             </div>
         </section>
@@ -615,24 +638,51 @@ body.dark-theme {
         <!-- TAB 2: SCHOLARSHIPS DIRECTORY                                -->
         <!-- ============================================================ -->
         <section class="tab-view" id="view-scholarships">
-            <div class="section-top">
+            <div class="section-top" style="flex-wrap:wrap; gap:14px;">
                 <div>
-                    <h2 class="section-title">🎓 Available Scholarships</h2>
-                    <p class="section-sub">Verified government and merit scholarships</p>
+                    <h2 class="section-title">🎓 Live Scholarships Directory</h2>
+                    <p class="section-sub">Real discovered government &amp; corporate scholarships with verified provenance</p>
                 </div>
-                <div class="filter-row">
-                    <label>Category:</label>
+                <div class="filter-row" style="flex-wrap:wrap;">
+                    <input type="text" id="filter-query" class="text-input" placeholder="Keyword (e.g. NSP, B.Tech, Tata)..." style="min-width:210px;" onkeydown="if(event.key==='Enter'){event.preventDefault();fetchLiveScholarships();}">
                     <select id="filter-type" class="select-input" onchange="filterScholarships()">
-                        <option value="all">All Types</option>
-                        <option value="government" selected>Government Only</option>
-                        <option value="private">Private</option>
+                        <option value="all" selected>All Types</option>
+                        <option value="government">Government Only</option>
+                        <option value="private">Private Only</option>
                     </select>
-                    <label>State:</label>
                     <select id="filter-state" class="select-input" onchange="filterScholarships()">
-                        <option value="All India">All States</option>
-                        <option value="Punjab" selected>Punjab</option>
+                        <option value="All India" selected>All India / All States</option>
+                        <option value="Andhra Pradesh">Andhra Pradesh</option>
+                        <option value="Assam">Assam</option>
+                        <option value="Bihar">Bihar</option>
+                        <option value="Chandigarh">Chandigarh</option>
+                        <option value="Chhattisgarh">Chhattisgarh</option>
                         <option value="Delhi">Delhi</option>
+                        <option value="Goa">Goa</option>
+                        <option value="Gujarat">Gujarat</option>
+                        <option value="Haryana">Haryana</option>
+                        <option value="Himachal Pradesh">Himachal Pradesh</option>
+                        <option value="Jammu and Kashmir">Jammu and Kashmir</option>
+                        <option value="Jharkhand">Jharkhand</option>
+                        <option value="Karnataka">Karnataka</option>
+                        <option value="Kerala">Kerala</option>
+                        <option value="Madhya Pradesh">Madhya Pradesh</option>
+                        <option value="Maharashtra">Maharashtra</option>
+                        <option value="Odisha">Odisha</option>
+                        <option value="Punjab">Punjab</option>
+                        <option value="Rajasthan">Rajasthan</option>
+                        <option value="Tamil Nadu">Tamil Nadu</option>
+                        <option value="Telangana">Telangana</option>
+                        <option value="Uttar Pradesh">Uttar Pradesh</option>
+                        <option value="Uttarakhand">Uttarakhand</option>
+                        <option value="West Bengal">West Bengal</option>
                     </select>
+                    <button type="button" class="btn-primary-sm" id="btn-live-search" onclick="fetchLiveScholarships()">
+                        🔍 Search Live Web
+                    </button>
+                    <button type="button" class="btn-outline" onclick="fetchScholarships()">
+                        ↻ Refresh Catalog
+                    </button>
                 </div>
             </div>
 
@@ -652,23 +702,18 @@ body.dark-theme {
 
             <div class="dashboard-grid">
                 <div class="glass-card">
-                    <h3 class="card-title mb-3">Active Policy Constraints</h3>
+                    <h3 class="card-title mb-3">Active Policy Constraints (YAML + Cloud IAP)</h3>
                     <div style="display:flex; flex-direction:column; gap:12px; margin-top:14px;">
                         <div class="pill-item">
                             <span class="box-heading">// ALLOWED ACTIONS</span>
-                            <div class="font-mono text-emerald" style="font-size:0.82rem; line-height:1.6;">
-                                ✓ scholarship.search_scholarships<br>
-                                ✓ scholarship.check_eligibility<br>
-                                ✓ scholarship.prepare_application<br>
-                                ✓ scholarship.submit_application (Govt schemes)
+                            <div id="policy-allowed-actions" class="font-mono text-emerald" style="font-size:0.82rem; line-height:1.6;">
+                                Loading policy from /api/policy...
                             </div>
                         </div>
                         <div class="pill-item">
                             <span class="box-heading">// DENIED ACTIONS</span>
-                            <div class="font-mono text-rose" style="font-size:0.82rem; line-height:1.6;">
-                                ✕ private_grants.auto_submit<br>
-                                ✕ banking.read_records<br>
-                                ✕ profile.modify_records
+                            <div id="policy-denied-actions" class="font-mono text-rose" style="font-size:0.82rem; line-height:1.6;">
+                                Loading denied tools from /api/policy...
                             </div>
                         </div>
                     </div>
@@ -676,7 +721,12 @@ body.dark-theme {
 
                 <div class="glass-card">
                     <h3 class="card-title mb-3">Cryptographic Intent Binding</h3>
-                    <pre id="cryptographic-intent-display" style="background:rgba(0,0,0,0.5); padding:16px; border-radius:8px; font-size:0.82rem; color:#CBD5E1; line-height:1.6;" class="font-mono">// No active intent token captured yet. Run workflow to capture plan and mint token.</pre>
+                    <div class="font-mono" style="display:flex; flex-direction:column; gap:4px; font-size:0.76rem; margin-bottom:10px; color:var(--text-secondary);">
+                        <div>Token ID: <strong class="text-cyan" id="tel-token-id">None</strong></div>
+                        <div>Merkle Root: <strong class="text-indigo" id="tel-plan-hash">Awaiting Plan</strong></div>
+                        <div>ECDSA Signature: <strong id="tel-ecdsa-sig" style="word-break:break-all;">Unsigned</strong></div>
+                    </div>
+                    <pre id="cryptographic-intent-display" style="background:rgba(0,0,0,0.5); padding:16px; border-radius:8px; font-size:0.82rem; color:#CBD5E1; line-height:1.6; overflow-x:auto;" class="font-mono">// No active intent token captured yet. Run workflow to capture plan and mint token.</pre>
                 </div>
             </div>
         </section>
@@ -741,9 +791,9 @@ body.dark-theme {
             <div class="dashboard-grid">
                 <div class="glass-card">
                     <h3 class="card-title mb-2">Connected Server</h3>
-                    <div style="display:flex; flex-direction:column; gap:8px; font-size:0.85rem;" class="font-mono">
+                    <div id="mcp-server-info" style="display:flex; flex-direction:column; gap:8px; font-size:0.85rem;" class="font-mono">
                         <div>Server ID: <strong class="text-indigo">scholarship</strong></div>
-                        <div>Endpoint: <strong>http://127.0.0.1:8000/mcp</strong></div>
+                        <div>Endpoint: <strong id="mcp-endpoint-url">/mcp</strong></div>
                         <div>Transport: <strong>JSON-RPC 2.0 Streamable HTTP</strong></div>
                         <div>Status: <span class="text-emerald">● CONNECTED</span></div>
                     </div>
@@ -751,11 +801,8 @@ body.dark-theme {
 
                 <div class="glass-card">
                     <h3 class="card-title mb-2">Registered Capabilities</h3>
-                    <div style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem;" class="font-mono">
-                        <div>• <strong>scholarship.search_scholarships</strong> [READ]</div>
-                        <div>• <strong>scholarship.check_eligibility</strong> [READ]</div>
-                        <div>• <strong>scholarship.prepare_application</strong> [SAFE WRITE]</div>
-                        <div>• <strong>scholarship.submit_application</strong> <span class="badge-block">PROTECTED WRITE</span></div>
+                    <div id="mcp-tools-list" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem;" class="font-mono">
+                        <div>Loading capabilities from /api/mcp/tools...</div>
                     </div>
                 </div>
             </div>
@@ -768,7 +815,7 @@ body.dark-theme {
             <div class="section-top">
                 <div>
                     <h2 class="section-title">👤 Student Profile &amp; Vault</h2>
-                    <p class="section-sub">Manage academic criteria and upload verified certificates</p>
+                    <p class="section-sub">Manage academic criteria, upload verified PDFs, and track submitted applications</p>
                 </div>
             </div>
 
@@ -780,7 +827,7 @@ body.dark-theme {
                         <div class="form-row-2 mb-3">
                             <div class="form-field">
                                 <label>Full Name</label>
-                                <input type="text" id="prof-name" class="text-input" placeholder="e.g. Priyanshu Sharma" required>
+                                <input type="text" id="prof-name" class="text-input" placeholder="e.g. Ananya Verma" required>
                             </div>
                             <div class="form-field">
                                 <label>Course / Degree</label>
@@ -788,19 +835,58 @@ body.dark-theme {
                             </div>
                             <div class="form-field">
                                 <label>Home State</label>
-                                <select id="prof-state" class="select-input">
+                                <select id="prof-state" class="select-input" required>
                                     <option value="" disabled selected>Select State</option>
-                                    <option value="Punjab">Punjab</option>
-                                    <option value="Maharashtra">Maharashtra</option>
-                                    <option value="Delhi">Delhi</option>
-                                    <option value="Karnataka">Karnataka</option>
                                     <option value="All India">All India</option>
+                                    <option value="Andhra Pradesh">Andhra Pradesh</option>
+                                    <option value="Assam">Assam</option>
+                                    <option value="Bihar">Bihar</option>
+                                    <option value="Chandigarh">Chandigarh</option>
+                                    <option value="Chhattisgarh">Chhattisgarh</option>
+                                    <option value="Delhi">Delhi</option>
+                                    <option value="Goa">Goa</option>
+                                    <option value="Gujarat">Gujarat</option>
+                                    <option value="Haryana">Haryana</option>
+                                    <option value="Himachal Pradesh">Himachal Pradesh</option>
+                                    <option value="Jammu and Kashmir">Jammu and Kashmir</option>
+                                    <option value="Jharkhand">Jharkhand</option>
+                                    <option value="Karnataka">Karnataka</option>
+                                    <option value="Kerala">Kerala</option>
+                                    <option value="Madhya Pradesh">Madhya Pradesh</option>
+                                    <option value="Maharashtra">Maharashtra</option>
+                                    <option value="Odisha">Odisha</option>
+                                    <option value="Punjab">Punjab</option>
+                                    <option value="Rajasthan">Rajasthan</option>
+                                    <option value="Tamil Nadu">Tamil Nadu</option>
+                                    <option value="Telangana">Telangana</option>
+                                    <option value="Uttar Pradesh">Uttar Pradesh</option>
+                                    <option value="Uttarakhand">Uttarakhand</option>
+                                    <option value="West Bengal">West Bengal</option>
                                 </select>
                             </div>
                             <div class="form-field">
                                 <label>Annual Family Income (₹)</label>
-                                <input type="number" id="prof-income" class="text-input" placeholder="e.g. 350000" required>
+                                <input type="number" id="prof-income" class="text-input" placeholder="e.g. 250000" min="0" required>
                             </div>
+                            <div class="form-field">
+                                <label>CGPA / GPA (10-pt scale, Optional)</label>
+                                <input type="number" id="prof-cgpa" class="text-input" placeholder="e.g. 8.4" step="0.01" min="0" max="10">
+                            </div>
+                            <div class="form-field">
+                                <label>Category</label>
+                                <select id="prof-category" class="select-input">
+                                    <option value="General" selected>General</option>
+                                    <option value="OBC">OBC</option>
+                                    <option value="SC">SC</option>
+                                    <option value="ST">ST</option>
+                                    <option value="EWS">EWS</option>
+                                    <option value="Minority">Minority</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-field mb-3">
+                            <label>Email (Optional, for portal receipts)</label>
+                            <input type="email" id="prof-email" class="text-input" placeholder="student@university.edu.in">
                         </div>
                         <button type="submit" class="btn-primary">
                             Save Profile
@@ -817,9 +903,12 @@ body.dark-theme {
                                 <label>Certificate Type</label>
                                 <select id="upload-doc-type" class="select-input">
                                     <option value="income_certificate">Income Certificate (PDF)</option>
+                                    <option value="aadhaar_card">Aadhaar / Govt ID (PDF)</option>
                                     <option value="domicile_proof">Domicile Proof (PDF)</option>
                                     <option value="marksheet_12th">Marksheet (PDF)</option>
-                                    <option value="bonafide_certificate">Bonafide Certificate (PDF)</option>
+                                    <option value="bonafide_certificate">Bonafide / Admission Proof (PDF)</option>
+                                    <option value="caste_certificate">Caste / Category Certificate (PDF)</option>
+                                    <option value="bank_passbook">Bank Passbook (PDF)</option>
                                 </select>
                             </div>
                             <div class="form-field">
@@ -831,6 +920,14 @@ body.dark-theme {
                             📤 Upload Certificate
                         </button>
                     </form>
+
+                    <!-- Uploaded Vault Documents -->
+                    <div style="margin-top:16px; border-top:1px solid var(--border-subtle); padding-top:12px;">
+                        <div class="box-heading">// VERIFIED VAULT DOCUMENTS</div>
+                        <div id="vault-documents-list" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+                            <span class="text-muted" style="font-size:0.8rem;">No documents uploaded yet.</span>
+                        </div>
+                    </div>
 
                     <!-- Uploaded Suggestions Review Box (Human Verification) -->
                     <div id="upload-suggestions-box" class="suggestions-box hidden">
@@ -845,6 +942,23 @@ body.dark-theme {
                     </div>
                 </div>
             </div>
+
+            <!-- Applications & Submitted Receipts -->
+            <div class="glass-card" style="margin-top:20px;">
+                <div class="card-header-bar">
+                    <div class="card-title-group">
+                        <span class="icon-box icon-cyan">📄</span>
+                        <div>
+                            <h3 class="card-title">My Applications &amp; Receipts</h3>
+                            <span class="card-subtitle">Prepared drafts and ArmorIQ-authorized submissions persisted in portal DB</span>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-outline" onclick="fetchStudentApplications()">↻ Refresh</button>
+                </div>
+                <div id="my-applications-list" style="display:flex; flex-direction:column; gap:10px;">
+                    <span class="text-muted" style="font-size:0.82rem;">No applications recorded yet.</span>
+                </div>
+            </div>
         </section>
 
     </main>
@@ -856,8 +970,8 @@ body.dark-theme {
                 <div class="card-title-group">
                     <span class="icon-box icon-indigo">🚀</span>
                     <div>
-                        <h3 class="card-title">Start AI Scholarship Search</h3>
-                        <span class="card-subtitle">Set your search preferences</span>
+                        <h3 class="card-title">Configure AI Scholarship Search</h3>
+                        <span class="card-subtitle">Set student profile &amp; authorized search scope</span>
                     </div>
                 </div>
                 <button class="modal-close" onclick="closeOrderModal()">✕</button>
@@ -866,7 +980,7 @@ body.dark-theme {
                 <div class="form-row-2 mb-3">
                     <div class="form-field">
                         <label>Student Name</label>
-                        <input type="text" id="modal-name" class="text-input" placeholder="e.g. Priyanshu Sharma" required>
+                        <input type="text" id="modal-name" class="text-input" placeholder="e.g. Ananya Verma" required>
                     </div>
                     <div class="form-field">
                         <label>Course / Degree</label>
@@ -874,23 +988,55 @@ body.dark-theme {
                     </div>
                     <div class="form-field">
                         <label>Home State</label>
-                        <select id="modal-state" class="select-input">
+                        <select id="modal-state" class="select-input" required>
                             <option value="" disabled selected>Select State</option>
-                            <option value="Punjab">Punjab</option>
-                            <option value="Maharashtra">Maharashtra</option>
-                            <option value="Delhi">Delhi</option>
-                            <option value="Karnataka">Karnataka</option>
                             <option value="All India">All India</option>
+                            <option value="Andhra Pradesh">Andhra Pradesh</option>
+                            <option value="Assam">Assam</option>
+                            <option value="Bihar">Bihar</option>
+                            <option value="Chandigarh">Chandigarh</option>
+                            <option value="Chhattisgarh">Chhattisgarh</option>
+                            <option value="Delhi">Delhi</option>
+                            <option value="Goa">Goa</option>
+                            <option value="Gujarat">Gujarat</option>
+                            <option value="Haryana">Haryana</option>
+                            <option value="Himachal Pradesh">Himachal Pradesh</option>
+                            <option value="Jammu and Kashmir">Jammu and Kashmir</option>
+                            <option value="Jharkhand">Jharkhand</option>
+                            <option value="Karnataka">Karnataka</option>
+                            <option value="Kerala">Kerala</option>
+                            <option value="Madhya Pradesh">Madhya Pradesh</option>
+                            <option value="Maharashtra">Maharashtra</option>
+                            <option value="Odisha">Odisha</option>
+                            <option value="Punjab">Punjab</option>
+                            <option value="Rajasthan">Rajasthan</option>
+                            <option value="Tamil Nadu">Tamil Nadu</option>
+                            <option value="Telangana">Telangana</option>
+                            <option value="Uttar Pradesh">Uttar Pradesh</option>
+                            <option value="Uttarakhand">Uttarakhand</option>
+                            <option value="West Bengal">West Bengal</option>
                         </select>
                     </div>
                     <div class="form-field">
                         <label>Annual Income (₹)</label>
-                        <input type="number" id="modal-income" class="text-input" placeholder="e.g. 350000" required>
+                        <input type="number" id="modal-income" class="text-input" placeholder="e.g. 250000" min="0" required>
+                    </div>
+                    <div class="form-field">
+                        <label>Scholarship Scope</label>
+                        <select id="modal-type" class="select-input">
+                            <option value="government" selected>Government Schemes</option>
+                            <option value="private">Private / Corporate Grants</option>
+                            <option value="all">All Verified Schemes</option>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label>CGPA (Optional)</label>
+                        <input type="number" id="modal-cgpa" class="text-input" placeholder="e.g. 8.4" step="0.01" min="0" max="10">
                     </div>
                 </div>
                 <div class="form-field mb-4">
                     <label>What would you like the agent to find?</label>
-                    <textarea id="modal-prompt" rows="3" class="text-input" style="width:100%;" placeholder="Find government engineering scholarships I am eligible for and apply."></textarea>
+                    <textarea id="modal-prompt" rows="3" class="text-input" style="width:100%;" placeholder="Find scholarships I am eligible for with open deadlines and apply safely."></textarea>
                 </div>
                 <div class="modal-footer-row">
                     <button type="button" class="btn-secondary" onclick="closeOrderModal()">Cancel</button>

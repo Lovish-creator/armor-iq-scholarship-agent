@@ -8,7 +8,7 @@ ScholarShield utilizes the official `armoriq-sdk` Python client pattern to bind 
 ### 1. Plan Capture
 ```python
 captured_plan = client.capture_plan(
-    llm="gemini-3.6-flash",
+    llm="gemini-3.5-flash",
     prompt="Find government engineering scholarships in Punjab I am eligible for and apply.",
     plan={
         "goal": "Apply for government scholarships in Punjab",
@@ -29,16 +29,16 @@ intent_token = client.get_intent_token(captured_plan, validity_seconds=300)
 ### 3. Governed Action Invocation
 ```python
 res = client.invoke(
-    mcp_name="mcp_scholarship_tool",
+    mcp="scholarship",
     action="submit_application",
     intent_token=intent_token,
-    inputs={
-        "student_id": "student-demo-001",
-        "scholarship_id": "SCH-GOV-PB-01",
+    params={
+        "student_id": "stu-12345",
+        "scholarship_id": "SCH-b38fa12c9a",
         "scholarship_type": "government",
         "state": "Punjab"
     },
-    user_email="student-demo-001@scholarshield.local"
+    user_email="stu-12345@scholarshield.local"
 )
 ```
 

@@ -57,6 +57,16 @@ class AgentRunSummary(BaseModel):
     intent_token: Optional[str] = None
     application_id: Optional[str] = None
     selected_scholarship_id: Optional[str] = None
+    selected_scholarship_name: Optional[str] = None
+    selected_scholarship_url: Optional[str] = None
+    selected_apply_url: Optional[str] = None
+    discovered_scholarships: List[Dict[str, Any]] = Field(default_factory=list)
+    mode: Optional[str] = None
+    token_provider: Optional[str] = None
+    llm_model: Optional[str] = None
+    plan_id: Optional[str] = None
+    merkle_root_hash: Optional[str] = None
+    ecdsa_signature: Optional[str] = None
     gemini_reasoning: Optional[str] = None
     armoriq_telemetry: Optional[Dict[str, Any]] = None
     step_results: List[WorkflowStepResult]

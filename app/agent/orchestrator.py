@@ -1,4 +1,5 @@
 import os
+import datetime
 import logging
 from typing import List, Optional, Dict, Any
 
@@ -20,6 +21,58 @@ from app.tools.live_web_search import LiveWebScholarshipSearchTool
 from mock_portal.routes import persist_scholarship_record
 
 logger = logging.getLogger("orchestrator")
+
+_ALL_INDIA_TOKENS = {"all india", "pan india", "national", "india", "all states", "any state"}
+
+
+def _state_in_list(target_state: str, states: List[str]) -> bool:
+    t_low = target_state.strip().lower()
+    s_lows = [str(s).strip().lower() for s in states if s]
+    if any(alias in s_lows for alias in _ALL_INDIA_TOKENS):
+        return True
+    return t_low in s_lows
+
+
+def _score_candidate(item: Dict[str, Any], intent: StudentIntent, today_iso: str) -> tuple:
+    score = 0
+    deadline = item.get("deadline")
+    if isinstance(deadline, str) and len(deadline) >= 10:
+        if deadline[:10] >= today_iso:
+            score += 100
+        else:
+            score -= 100
+    else:
+        score += 20
+
+    fields = item.get("eligible_fields") or []
+    if fields and intent.target_field:
+        t_low = intent.target_field.strip().lower()
+        if any(t_low in str(f).lower() or str(f).lower() in t_low or str(f).lower() in ("all", "any") for f in fields):
+            score += 25
+
+    inc = item.get("income_limit")
+    if inc is not None:
+        score += 15
+        if intent.annual_income is not None:
+            score += 10 if intent.annual_income <= inc else -50
+
+    cgpa = item.get("min_cgpa")
+    if cgpa is not None:
+        score += 15
+        if intent.cgpa is not None:
+            score += 10 if intent.cgpa >= cgpa else -50
+
+    if item.get("required_documents"):
+        score += 10
+    apply_u = item.get("apply_url") or ""
+    src_u = item.get("source_url") or ""
+    if apply_u:
+        score += 25 if apply_u != src_u else 10
+    if src_u:
+        score += 5
+        if "/article/" in src_u.lower() or "/blog/" in src_u.lower():
+            score -= 30
+    return (score,)
 
 
 class ScholarshipAgentOrchestrator:
@@ -69,56 +122,86 @@ class ScholarshipAgentOrchestrator:
                 selected_scholarship = None
 
         # Otherwise, discover scholarships matching intent criteria
+        matching_candidates: List[Dict[str, Any]] = []
         if not selected_scholarship:
             discovered = []
             try:
-                service_results = self.tools.service.search_scholarships(
-                    scholarship_type=intent.scholarship_type,
-                    state=intent.target_state
-                )
+                try:
+                    service_results = self.tools.service.search_scholarships(
+                        scholarship_type=intent.scholarship_type,
+                        state=intent.target_state,
+                        query=intent.raw_prompt,
+                        field=intent.target_field,
+                    )
+                except TypeError:
+                    service_results = self.tools.service.search_scholarships(
+                        scholarship_type=intent.scholarship_type,
+                        state=intent.target_state,
+                    )
                 for itm in service_results:
                     discovered.append(itm.model_dump() if hasattr(itm, "model_dump") else itm.dict())
-            except Exception:
-                pass
+            except Exception as svc_err:
+                logger.warning(f"Service scholarship search note: {svc_err}")
 
-            if not discovered:
+            def _filter_and_persist(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+                matched: List[Dict[str, Any]] = []
+                seen_ids = set()
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    sid = item.get("scholarship_id")
+                    if sid in seen_ids:
+                        continue
+                    if sid:
+                        seen_ids.add(sid)
+
+                    # Persist discovered scholarship in portal DB with real provenance
+                    try:
+                        persist_scholarship_record(item)
+                    except Exception as p_err:
+                        logger.debug(f"Persistence note: {p_err}")
+
+                    # Check type match strictly
+                    sch_type = item.get("scholarship_type")
+                    if sch_type and intent.scholarship_type and intent.scholarship_type.lower() != "all":
+                        if sch_type.lower() != intent.scholarship_type.lower():
+                            continue
+
+                    # Check state match case-insensitively
+                    states = item.get("eligible_states") or []
+                    if states and intent.target_state:
+                        if not _state_in_list(intent.target_state, states):
+                            continue
+
+                    matched.append(item)
+                return matched
+
+            matching_candidates = _filter_and_persist(discovered)
+            has_live_b4s = any(
+                getattr(s, "source_name", "") == "Buddy4Study" and not getattr(s, "_catalogue", None)
+                for s in getattr(getattr(self.tools, "service", None), "sources", [])
+            )
+
+            if not matching_candidates and not has_live_b4s:
                 try:
-                    discovered = self.web_search_tool.search_live_web(
+                    live_discovered = self.web_search_tool.search_live_web(
                         query=intent.raw_prompt,
                         state=intent.target_state,
                         field=intent.target_field,
                         scholarship_type=intent.scholarship_type,
                     )
+                    matching_candidates = _filter_and_persist(live_discovered)
                 except Exception as exc:
                     logger.warning(f"Live scholarship search failed: {exc}")
-                    discovered = []
-
-            # Filter discovered strictly by requested type and state (NO SCOPE DRIFT FALLBACK)
-            matching_candidates = []
-            for item in discovered:
-                if not isinstance(item, dict):
-                    continue
-                # Persist discovered scholarship in portal DB with real provenance
-                try:
-                    persist_scholarship_record(item)
-                except Exception as p_err:
-                    logger.debug(f"Persistence note: {p_err}")
-
-                # Check type match
-                sch_type = item.get("scholarship_type")
-                if sch_type and intent.scholarship_type and intent.scholarship_type.lower() != "all":
-                    if sch_type.lower() != intent.scholarship_type.lower():
-                        continue
-
-                # Check state match
-                states = item.get("eligible_states") or []
-                if states and intent.target_state:
-                    if intent.target_state not in states and "All India" not in states:
-                        continue
-
-                matching_candidates.append(item)
 
             if matching_candidates:
+                today_iso = datetime.date.today().isoformat()
+                ranked = sorted(
+                    enumerate(matching_candidates),
+                    key=lambda pair: (_score_candidate(pair[1], intent, today_iso), -pair[0]),
+                    reverse=True,
+                )
+                matching_candidates = [pair[1] for pair in ranked]
                 selected_scholarship = matching_candidates[0]
                 selected_scholarship_id = selected_scholarship.get("scholarship_id")
 
@@ -138,10 +221,14 @@ class ScholarshipAgentOrchestrator:
                 proof_of_non_execution=proof,
             )
 
-        selected_scholarship_type = (
-            selected_scholarship.get("scholarship_type")
-            or intent.scholarship_type
-        )
+        intent_type_low = (intent.scholarship_type or "government").lower()
+        cand_type = selected_scholarship.get("scholarship_type")
+        if intent_type_low == "all":
+            selected_scholarship_type = cand_type or "government"
+        else:
+            selected_scholarship_type = intent.scholarship_type
+        step_scholarship_type = cand_type or selected_scholarship_type
+
         selected_scholarship_state = (
             intent.target_state
             or (selected_scholarship.get("eligible_states", ["All India"])[0] if selected_scholarship.get("eligible_states") else "All India")
@@ -157,11 +244,15 @@ class ScholarshipAgentOrchestrator:
             scholarship_type=selected_scholarship_type,
             scholarship_state=selected_scholarship_state,
         )
+        if not simulate_out_of_scope_violation and step_scholarship_type:
+            for st_step in plan.steps:
+                if st_step.action == "submit_application":
+                    st_step.inputs["scholarship_type"] = step_scholarship_type
 
         # =====================================================
         # 3. CAPTURE PLAN WITH ARMORIQ
         # =====================================================
-        gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        gemini_model = getattr(self.planner, "last_model_used", None) or os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
         captured_plan = self.armoriq.capture_plan(
             llm=gemini_model,
             prompt=intent.raw_prompt,
@@ -186,14 +277,45 @@ class ScholarshipAgentOrchestrator:
         blocked_count = 0
         application_id = None
 
+        def _is_prior_eligible() -> tuple:
+            for previous in step_results:
+                if previous.action == "check_eligibility":
+                    res_dict = previous.details.get("result") or {}
+                    inner = res_dict.get("result") or res_dict
+                    is_elig = (inner.get("is_eligible") is True and inner.get("verdict", "eligible") == "eligible")
+                    return is_elig, inner.get("verdict", "unknown")
+            return False, "not_checked"
+
         for step in plan.steps:
             action = step.action
             inputs = dict(step.inputs)
 
-            # If human approval is required, pause before submit_application
-            if action == "submit_application" and intent.requires_human_approval_before_submit and not simulate_out_of_scope_violation:
-                # Do NOT auto-submit. Return AWAITING_APPROVAL with draft details.
-                break
+            # Fail-closed before pause or submit if eligibility did not pass
+            if action == "submit_application" and not simulate_out_of_scope_violation:
+                eligible_ok, prior_verdict = _is_prior_eligible()
+                if not eligible_ok:
+                    blocked_count += 1
+                    step_results.append(
+                        WorkflowStepResult(
+                            step_id=step.step_id,
+                            action=action,
+                            status="BLOCKED",
+                            armoriq_decision="BLOCK",
+                            executed=False,
+                            details={
+                                "mcp_invoked": False,
+                                "protected_action_executed": False,
+                                "inputs": inputs,
+                                "reason": f"Cannot submit application: eligibility verdict is '{prior_verdict}' (not 'eligible').",
+                            },
+                            error_message=f"Cannot submit application: eligibility verdict is '{prior_verdict}' (not 'eligible').",
+                        )
+                    )
+                    break
+
+                # If human approval is required, pause before submit_application
+                if intent.requires_human_approval_before_submit:
+                    break
 
             try:
                 # ArmorIQ Governance Check
@@ -319,6 +441,24 @@ class ScholarshipAgentOrchestrator:
 
         proof = self._fetch_proof_of_non_execution()
 
+        candidates_pool = matching_candidates[:10] if matching_candidates else ([selected_scholarship] if selected_scholarship else [])
+        discovered_summary = [
+            {
+                "scholarship_id": c.get("scholarship_id"),
+                "name": c.get("name"),
+                "provider": c.get("provider"),
+                "scholarship_type": c.get("scholarship_type"),
+                "amount": c.get("amount"),
+                "deadline": c.get("deadline"),
+                "source_name": c.get("source_name"),
+                "source_url": c.get("source_url"),
+                "apply_url": c.get("apply_url"),
+                "eligible_states": c.get("eligible_states"),
+                "eligible_fields": c.get("eligible_fields"),
+            }
+            for c in candidates_pool if isinstance(c, dict)
+        ]
+
         return AgentRunSummary(
             intent_id=intent.intent_id,
             user_id=intent.user_id,
@@ -330,6 +470,16 @@ class ScholarshipAgentOrchestrator:
             intent_token=token_string,
             application_id=application_id,
             selected_scholarship_id=selected_scholarship_id,
+            selected_scholarship_name=selected_scholarship.get("name"),
+            selected_scholarship_url=selected_scholarship.get("source_url"),
+            selected_apply_url=selected_scholarship.get("apply_url"),
+            discovered_scholarships=discovered_summary,
+            mode=telemetry.get("mode") or telemetry.get("operational_mode"),
+            token_provider=telemetry.get("token_provider"),
+            llm_model=gemini_model,
+            plan_id=telemetry.get("plan_id"),
+            merkle_root_hash=telemetry.get("merkle_root_hash"),
+            ecdsa_signature=telemetry.get("ecdsa_signature"),
             gemini_reasoning=plan.gemini_reasoning,
             armoriq_telemetry=telemetry,
             step_results=step_results,

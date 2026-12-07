@@ -2,14 +2,14 @@
 
 ## Prerequisites
 - Operating System: Windows / Linux / macOS
-- Python: 3.10+ (Python 3.14 compatible)
+- Python: 3.10+ (Python 3.11+ recommended)
 - PowerShell or Terminal
 
 ## Setup Steps
 
 ### 1. Clone Repository & Set Location
 ```bash
-git clone https://github.com/your-org/armor-iq-scholarship-agent.git
+git clone https://github.com/Lovish-creator/armor-iq-scholarship-agent.git
 cd armor-iq-scholarship-agent
 ```
 

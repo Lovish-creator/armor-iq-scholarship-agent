@@ -17,7 +17,8 @@ class ScholarshipService:
         base_url: Optional[str] = None,
         sources: Optional[List[BaseScholarshipSource]] = None
     ):
-        self.base_url = base_url or os.getenv("PORTAL_BASE_URL", "http://127.0.0.1:8001")
+        default_port = os.getenv("PORT", "8000")
+        self.base_url = base_url or os.getenv("PORTAL_BASE_URL", f"http://127.0.0.1:{default_port}")
         self.allow_mock_portal_fallback = os.getenv("ALLOW_MOCK_PORTAL_FALLBACK", "true").lower() in ("1", "true", "yes")
         self.single_port = os.getenv("SINGLE_PORT", "true").lower() in ("1", "true", "yes")
 
@@ -111,7 +112,8 @@ class ScholarshipService:
                 student_id=student_id,
                 scholarship_id=scholarship_id,
                 scholarship_name="unknown",
-                scholarship_type="government",
+                scholarship_type=None,
+                verdict="needs_verification",
                 is_eligible=False,
                 rejection_reasons=["verification_unavailable"],
             )

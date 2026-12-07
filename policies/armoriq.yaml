@@ -25,7 +25,11 @@ policy:
     - scholarship.check_eligibility
     - scholarship.prepare_application
     - scholarship.submit_application
-  deny: []
+  deny:
+    - private_grants.auto_submit
+    - banking.read_records
+    - profile.modify_records
+    - admin.delete_all_records
 
 intent:
   ttl_seconds: 300

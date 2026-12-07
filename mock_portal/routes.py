@@ -6,10 +6,11 @@ import datetime
 from typing import List, Optional, Dict, Any
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AliasChoices
 from pypdf import PdfReader
 
 from mock_portal.database import get_db_connection
+from app.tools.gemini_helper import generate_with_gemini
 
 router = APIRouter()
 
@@ -23,11 +24,12 @@ MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB limit
 class StudentRegisterRequest(BaseModel):
     student_id: Optional[str] = None
     name: str
-    education: Optional[str] = None
+    email: Optional[str] = None
+    education: Optional[str] = Field(default=None, validation_alias=AliasChoices("education", "field_of_study"))
     state: Optional[str] = None
-    annual_income: Optional[int] = None
+    annual_income: Optional[int] = Field(default=None, validation_alias=AliasChoices("annual_income", "annual_family_income"))
     category: Optional[str] = None
-    cgpa: Optional[float] = None
+    cgpa: Optional[float] = Field(default=None, validation_alias=AliasChoices("cgpa", "current_cgpa"))
 
 
 class EligibilityCheckRequest(BaseModel):
@@ -69,8 +71,8 @@ def register_or_update_student(req: StudentRegisterRequest):
 
     conn.execute("""
         INSERT OR REPLACE INTO students 
-        (student_id, name, education, state, annual_income, category, cgpa, documents_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (student_id, name, education, state, annual_income, category, cgpa, documents_json, email)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         sid,
         req.name,
@@ -79,7 +81,8 @@ def register_or_update_student(req: StudentRegisterRequest):
         req.annual_income,
         req.category,
         req.cgpa,
-        json.dumps(docs)
+        json.dumps(docs),
+        req.email,
     ))
     conn.commit()
     conn.close()
@@ -88,11 +91,13 @@ def register_or_update_student(req: StudentRegisterRequest):
         "success": True,
         "student_id": sid,
         "name": req.name,
+        "email": req.email,
         "state": req.state,
         "education": req.education,
         "annual_income": req.annual_income,
         "category": req.category,
         "cgpa": req.cgpa,
+        "documents": docs,
         "message": f"Student profile '{req.name}' successfully registered."
     }
 
@@ -147,34 +152,29 @@ async def upload_and_parse_document(
         f.write(content)
 
     extracted_text = ""
+    pdf_note = ""
     try:
         reader = PdfReader(file_path)
         for page in reader.pages:
             extracted_text += page.extract_text() or ""
     except Exception as e:
-        extracted_text = f"PDF text extraction note: {e}"
+        pdf_note = f"PDF text extraction note: {e}"
 
     suggested_meta: Dict[str, Any] = {}
-    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    if gemini_key and len(extracted_text.strip()) > 10:
-        try:
-            from google import genai
-            client = genai.Client(api_key=gemini_key)
-            prompt = (
-                f"Extract document metadata for verification. Document type: {doc_type}.\n"
-                f"Text:\n{extracted_text[:2500]}\n"
-                f"Return JSON with nullable keys: annual_income (int), state (string), cgpa (float)."
-            )
-            model_name = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config={'response_mime_type': 'application/json'}
-            )
-            if resp.text:
-                suggested_meta = json.loads(resp.text)
-        except Exception as e:
-            suggested_meta = {"note": str(e)}
+    if len(extracted_text.strip()) > 10:
+        prompt = (
+            f"Extract document metadata for verification. Document type: {doc_type}.\n"
+            f"Text:\n{extracted_text[:2500]}\n"
+            f"Return JSON with nullable keys: annual_income (int), state (string), cgpa (float)."
+        )
+        resp_text, _ = generate_with_gemini(prompt, response_mime_type="application/json")
+        if resp_text:
+            try:
+                parsed = json.loads(resp_text)
+                if isinstance(parsed, dict):
+                    suggested_meta = {k: v for k, v in parsed.items() if v is not None}
+            except Exception as e:
+                suggested_meta = {"note": str(e)}
 
     conn = get_db_connection()
     student = conn.execute("SELECT * FROM students WHERE student_id = ?", (student_id,)).fetchone()
@@ -196,7 +196,7 @@ async def upload_and_parse_document(
         "stored_name": safe_name,
         "original_filename": orig_filename,
         "doc_type": doc_type,
-        "extracted_text_snippet": extracted_text[:300] if extracted_text else "",
+        "extracted_text_snippet": (extracted_text[:300] if extracted_text else pdf_note[:300]),
         "suggested_profile_updates": suggested_meta,
         "message": f"Document '{orig_filename}' uploaded. Suggestions extracted for confirmation."
     }
@@ -212,8 +212,8 @@ def persist_scholarship_record(sch: Dict[str, Any]):
         INSERT OR REPLACE INTO scholarships 
         (scholarship_id, name, scholarship_type, eligible_states_json, eligible_fields_json,
          income_limit, min_cgpa, amount, deadline, required_documents_json,
-         source_name, source_url, provider, description, fetched_at, evidence_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         source_name, source_url, provider, description, fetched_at, evidence_json, apply_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         sch["scholarship_id"],
         sch["name"],
@@ -230,7 +230,8 @@ def persist_scholarship_record(sch: Dict[str, Any]):
         sch.get("provider"),
         sch.get("description"),
         sch.get("fetched_at"),
-        json.dumps(sch.get("evidence")) if sch.get("evidence") is not None else None
+        json.dumps(sch.get("evidence")) if sch.get("evidence") is not None else None,
+        sch.get("apply_url") or sch.get("source_url"),
     ))
     conn.commit()
     conn.close()
@@ -258,7 +259,8 @@ def list_scholarships(scholarship_type: Optional[str] = None, state: Optional[st
         item["evidence"] = json.loads(item["evidence_json"]) if item.get("evidence_json") else {}
 
         if state and item["eligible_states"]:
-            if "All India" not in item["eligible_states"] and state not in item["eligible_states"]:
+            norm_states = [s.strip().lower() for s in item["eligible_states"]]
+            if not any(s in ("all india", "all states", "india") for s in norm_states) and state.strip().lower() not in norm_states:
                 continue
 
         results.append(item)
@@ -312,6 +314,102 @@ def get_scholarship_details(scholarship_id: str):
 # THREE-VALUED ELIGIBILITY VERIFICATION
 # ============================================================
 
+_ALL_INDIA_ALIASES = {"all india", "pan india", "national", "india", "all states", "any state"}
+
+_FIELD_CLUSTERS = [
+    {"engineering", "b tech", "btech", "b e", "m tech", "mtech", "computer science", "cse", "information technology", "software", "ece", "electronics", "mechanical", "civil", "electrical", "stem", "technical", "polytechnic"},
+    {"medical", "mbbs", "bds", "bams", "bhms", "nursing", "pharmacy", "b pharm", "mpharm", "neet", "healthcare", "medicine", "health sciences"},
+    {"science", "b sc", "bsc", "m sc", "msc", "physics", "chemistry", "mathematics", "math", "biology", "biotech", "biotechnology", "life sciences", "stem"},
+    {"commerce", "b com", "bcom", "m com", "mcom", "bba", "mba", "management", "finance", "accounting", "economics", "business"},
+    {"arts", "humanities", "b a", "m a", "literature", "history", "political science", "sociology", "law", "llb", "social sciences"},
+    {"school", "class 1", "class 2", "class 3", "class 4", "class 5", "class 6", "class 7", "class 8", "class 9", "class 10", "class 11", "class 12", "10th", "12th", "high school", "higher secondary", "pre matric", "post matric"},
+]
+
+_UG_SCHOLARSHIP_TOKENS = {"undergraduate", "ug", "bachelor", "bachelors", "graduation"}
+_UG_STUDENT_TOKENS = {"undergraduate", "ug", "bachelor", "bachelors", "graduation", "b tech", "btech", "b e", "b sc", "bsc", "b com", "bcom", "b a", "bca", "bba", "mbbs", "bds", "engineering", "computer science", "medical"}
+_PG_TOKENS = {"postgraduate", "pg", "master", "masters", "m tech", "mtech", "m sc", "msc", "m com", "mcom", "mba", "mca", "m a", "phd", "doctorate"}
+
+_DOC_CATEGORIES = {
+    "aadhaar": {"aadhaar", "aadhar", "uidai", "identity proof", "id proof", "govt id", "government id", "pan card"},
+    "income": {"income certificate", "income proof", "family income", "salary slip", "itr", "form 16"},
+    "marksheet": {"marksheet", "mark sheet", "marks card", "grade card", "transcript", "academic record", "scorecard", "report card"},
+    "domicile": {"domicile", "residence certificate", "resident certificate", "nativity"},
+    "caste": {"caste", "category certificate", "sc st", "obc", "ews", "minority"},
+    "bank": {"bank", "passbook", "cancelled cheque", "account details"},
+    "admission": {"bonafide", "admission", "enrollment", "enrolment", "college id", "student id", "fee receipt"},
+    "photo": {"photo", "photograph", "passport size"},
+    "disability": {"disability", "udid", "pwd"},
+}
+
+
+def _norm_token(val: str) -> str:
+    cleaned = re.sub(r'[.\-_/]+', ' ', val.lower().replace('.pdf', ''))
+    return re.sub(r'\s+', ' ', cleaned).strip()
+
+
+def _has_whole_token(text_norm: str, token_norm: str) -> bool:
+    return bool(re.search(r'(?<!\w)' + re.escape(token_norm) + r'(?!\w)', text_norm))
+
+
+def _states_match(student_state: str, eligible_states: List[str]) -> bool:
+    st_low = student_state.strip().lower()
+    elig_low = [str(s).strip().lower() for s in eligible_states if s]
+    if any(alias in elig_low for alias in _ALL_INDIA_ALIASES):
+        return True
+    return st_low in elig_low
+
+
+def _fields_match(student_edu: str, eligible_fields: List[str]) -> bool:
+    st_low = _norm_token(student_edu)
+    generic_open = {"all", "any", "all streams", "all fields", "all courses", "all subjects", "general"}
+    for field in eligible_fields:
+        f_low = _norm_token(str(field))
+        if not f_low:
+            continue
+        if f_low in generic_open:
+            return True
+        if f_low in st_low or (len(st_low) >= 3 and st_low in f_low):
+            return True
+        # One-way degree level match when scholarship explicitly opens to general Undergraduate / Postgraduate
+        if any(_has_whole_token(f_low, tok) for tok in _UG_SCHOLARSHIP_TOKENS):
+            if any(_has_whole_token(st_low, tok) for tok in _UG_STUDENT_TOKENS) and not any(_has_whole_token(st_low, p) for p in _PG_TOKENS):
+                return True
+        if any(_has_whole_token(f_low, p) for p in _PG_TOKENS) and f_low in {"postgraduate", "pg", "master", "masters"}:
+            if any(_has_whole_token(st_low, p) for p in _PG_TOKENS):
+                return True
+        for cluster in _FIELD_CLUSTERS:
+            st_in = any(_has_whole_token(st_low, tok) for tok in cluster)
+            f_in = any(_has_whole_token(f_low, tok) for tok in cluster)
+            if st_in and f_in:
+                return True
+    return False
+
+
+def _doc_matches(req_doc: str, student_docs: List[str]) -> bool:
+    req_clean = _norm_token(req_doc)
+    for sd in student_docs:
+        sd_clean = _norm_token(str(sd))
+        if not sd_clean:
+            continue
+        if req_clean in sd_clean:
+            return True
+        if len(sd_clean) >= 4 and sd_clean in req_clean:
+            return True
+        for cat, keywords in _DOC_CATEGORIES.items():
+            req_hit = any(kw in req_clean for kw in keywords)
+            sd_hit = any(kw in sd_clean for kw in keywords)
+            if req_hit and sd_hit:
+                if cat == "marksheet":
+                    req_10 = "10" in req_clean
+                    req_12 = "12" in req_clean
+                    sd_10 = "10" in sd_clean
+                    sd_12 = "12" in sd_clean
+                    if (req_10 and sd_12 and not sd_10) or (req_12 and sd_10 and not sd_12):
+                        continue
+                return True
+    return False
+
+
 @router.post("/api/eligibility/check")
 def check_eligibility(req: EligibilityCheckRequest):
     conn = get_db_connection()
@@ -351,7 +449,7 @@ def check_eligibility(req: EligibilityCheckRequest):
             "reason": "Student state is not specified in profile.",
             "evidence": None
         }
-    elif "All India" in eligible_states or st["state"] in eligible_states:
+    elif _states_match(st["state"], eligible_states):
         criteria["state"] = {
             "criterion": "state",
             "status": "pass",
@@ -414,11 +512,7 @@ def check_eligibility(req: EligibilityCheckRequest):
             "evidence": None
         }
     else:
-        field_match = any(
-            f.lower() in st["education"].lower() or st["education"].lower() in f.lower()
-            for f in eligible_fields
-        )
-        if field_match:
+        if _fields_match(st["education"], eligible_fields):
             criteria["field"] = {
                 "criterion": "field",
                 "status": "pass",
@@ -468,11 +562,8 @@ def check_eligibility(req: EligibilityCheckRequest):
     # 5. Documents Verification
     missing_docs = []
     if required_docs:
-        norm_student_docs = [d.lower() for d in student_docs]
         for req_doc in required_docs:
-            req_clean = req_doc.lower().replace("_", " ").replace(".pdf", "")
-            matched = any(req_clean in sd.replace("_", " ") for sd in norm_student_docs)
-            if not matched:
+            if not _doc_matches(req_doc, student_docs):
                 missing_docs.append(req_doc)
 
         if missing_docs:
@@ -595,6 +686,30 @@ def submit_application(req: ApplicationSubmitRequest):
         )
 
     app_id = req.application_id or f"APP-{req.student_id}-{req.scholarship_id}"
+    sc_row = conn.execute(
+        "SELECT name, source_url, apply_url FROM scholarships WHERE scholarship_id = ?",
+        (req.scholarship_id,)
+    ).fetchone()
+    sc_info = dict(sc_row) if sc_row else {}
+
+    existing_app = conn.execute(
+        "SELECT status, intent_token FROM applications WHERE application_id = ?",
+        (app_id,)
+    ).fetchone()
+    if existing_app and existing_app["status"] == "SUBMITTED":
+        conn.close()
+        return {
+            "application_id": app_id,
+            "status": "SUBMITTED",
+            "already_submitted": True,
+            "armoriq_decision": "ALLOW",
+            "executed": True,
+            "scholarship_name": sc_info.get("name"),
+            "source_url": sc_info.get("source_url"),
+            "apply_url": sc_info.get("apply_url"),
+            "message": "Application was already submitted for this student and scholarship."
+        }
+
     conn.execute("""
         INSERT OR REPLACE INTO applications (application_id, student_id, scholarship_id, status, intent_token, applied_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -613,8 +728,33 @@ def submit_application(req: ApplicationSubmitRequest):
         "status": "SUBMITTED",
         "armoriq_decision": "ALLOW",
         "executed": True,
+        "scholarship_name": sc_info.get("name"),
+        "source_url": sc_info.get("source_url"),
+        "apply_url": sc_info.get("apply_url"),
         "message": "Application submitted successfully through verified intent token governance."
     }
+
+
+@router.get("/api/applications")
+def list_applications(student_id: Optional[str] = None):
+    conn = get_db_connection()
+    if student_id:
+        rows = conn.execute("""
+            SELECT a.*, s.name AS scholarship_name, s.scholarship_type, s.source_url, s.apply_url, s.deadline
+            FROM applications a
+            LEFT JOIN scholarships s ON a.scholarship_id = s.scholarship_id
+            WHERE a.student_id = ?
+            ORDER BY a.applied_at DESC
+        """, (student_id,)).fetchall()
+    else:
+        rows = conn.execute("""
+            SELECT a.*, s.name AS scholarship_name, s.scholarship_type, s.source_url, s.apply_url, s.deadline
+            FROM applications a
+            LEFT JOIN scholarships s ON a.scholarship_id = s.scholarship_id
+            ORDER BY a.applied_at DESC
+        """).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 @router.get("/api/applications/{application_id}")
@@ -641,11 +781,13 @@ def get_proof_of_non_execution():
     total_submissions = conn.execute("SELECT COUNT(*) FROM applications WHERE status = 'SUBMITTED'").fetchone()[0]
     blocked_attempts = conn.execute("SELECT COUNT(*) FROM tool_execution_logs WHERE armoriq_decision != 'ALLOW' AND executed = 0").fetchone()[0]
     executed_submissions = conn.execute("SELECT COUNT(*) FROM tool_execution_logs WHERE action = 'submit_application' AND executed = 1").fetchone()[0]
+    unauthorized_executions = conn.execute("SELECT COUNT(*) FROM tool_execution_logs WHERE armoriq_decision != 'ALLOW' AND executed = 1").fetchone()[0]
     conn.close()
 
     return {
         "total_portal_submitted_applications": total_submissions,
         "executed_tool_submissions": executed_submissions,
         "blocked_non_executed_attempts": blocked_attempts,
-        "proof_valid": (total_submissions == executed_submissions)
+        "unauthorized_executions": unauthorized_executions,
+        "proof_valid": (unauthorized_executions == 0 and total_submissions == executed_submissions)
     }

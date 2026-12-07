@@ -20,28 +20,26 @@ def test_all_api_keys():
 
     # 1. TEST ARMORIQ LIVE API KEY
     armoriq_key = os.getenv("ARMORIQ_API_KEY", "")
-    agent_id = os.getenv("ARMORIQ_AGENT_ID", "eb106a0c-f528-4924-a60c-27be5960ea94")
     print(f"\n1. 🛡️ ARMORIQ API KEY: {armoriq_key[:12]}...{armoriq_key[-8:] if len(armoriq_key)>20 else ''}")
     armoriq_ok = False
     armoriq_detail = ""
     try:
-        from armoriq_sdk import ArmorIQClient
-        client = ArmorIQClient(
-            api_key=armoriq_key,
-            agent_id=agent_id,
-            use_production=True
-        )
+        from app.armoriq.client import ArmorIQWrapperClient
+        wrapper = ArmorIQWrapperClient()
+        if wrapper.demo_mode or not wrapper.client:
+            raise RuntimeError(f"ArmorIQ active in fallback mode: {wrapper.last_init_error or 'missing key'}")
         plan_dict = {
             "goal": "API Key Verification Test",
             "steps": [
                 {"action": "search_scholarships", "mcp": "scholarship", "params": {"query": "test"}}
             ]
         }
-        cap = client.capture_plan(llm="gemini-3.6-flash", prompt="API Key Test", plan=plan_dict)
-        token = client.get_intent_token(cap, validity_seconds=60)
-        tok_id = getattr(token, "token_id", str(token))
-        armoriq_ok = True
-        armoriq_detail = f"WORKING! Connected to production backend and minted live token '{tok_id[:16]}...'"
+        cap = wrapper.capture_plan(llm="gemini-3.5-flash", prompt="API Key Test", plan=plan_dict)
+        details = wrapper.get_intent_token_details(cap, validity_seconds=60)
+        tok_id = details.get("token_string", "")
+        resolved_agent = details.get("agent_id") or getattr(wrapper.client, "agent_id", "")
+        armoriq_ok = details.get("mode") == "live"
+        armoriq_detail = f"WORKING! Mode={details.get('mode')} Agent={resolved_agent} Token='{tok_id[:16]}...'"
         print(f"   Status: ✅ ACTIVE & WORKING (100% Real)")
         print(f"   Details: {armoriq_detail}")
     except Exception as e:
@@ -50,19 +48,23 @@ def test_all_api_keys():
 
     # 2. TEST GEMINI / GOOGLE AI API KEY
     gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+    gemini_model_pref = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
     print(f"\n2. 🧠 GEMINI API KEY: {gemini_key[:12]}...{gemini_key[-6:] if len(gemini_key)>18 else ''}")
     gemini_ok = False
+    gemini_model_used = gemini_model_pref
     gemini_detail = ""
     try:
-        from google import genai
-        client = genai.Client(api_key=gemini_key)
-        resp = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents="Say 'GEMINI_OK' in one word."
+        from app.tools.gemini_helper import generate_with_gemini
+        reply, used_model = generate_with_gemini(
+            "Say 'GEMINI_OK' in one word.",
+            api_key=gemini_key,
+            preferred_model=gemini_model_pref,
         )
-        reply = resp.text.strip()
+        if not reply:
+            raise RuntimeError("Empty Gemini reply")
         gemini_ok = True
-        gemini_detail = f"WORKING with gemini-3.8-flash! Model output: '{reply}'"
+        gemini_model_used = used_model or gemini_model_pref
+        gemini_detail = f"WORKING with {gemini_model_used}! Model output: '{reply.strip()}'"
         print(f"   Status: ✅ ACTIVE & WORKING (100% Real)")
         print(f"   Details: {gemini_detail}")
     except Exception as e:
@@ -143,12 +145,13 @@ def test_all_api_keys():
         print(f"   Status: ❌ FAILED: {b4s_detail}")
 
     print("\n================================================================")
-    print("📋 SUMMARY REPORT FOR JUDGES")
+    print("📋 SUMMARY REPORT")
     print("================================================================")
     print(f"1. ArmorIQ API Key:                     {'✅ REAL & WORKING (Production)' if armoriq_ok else '❌ ERROR'}")
-    print(f"2. Google Gemini API Key:               {'✅ REAL & WORKING (Gemini 3.8 Flash)' if gemini_ok else '⚠️ DETERMINISTIC FALLBACK'}")
-    print(f"3. Zop.dev PAT Token:                   {'✅ REAL & WORKING (Zop MCP Server)' if zop_ok else '❌ NOT CONFIGURED / ERROR'}")
-    print(f"4. Live Web Search (DuckDuckGo):       {'✅ REAL & WORKING (Live Discovery)' if ddg_ok else '⚠️ CURATED FEED'}")
+    print(f"2. Google Gemini API Key:               {'✅ REAL & WORKING (' + gemini_model_used + ')' if gemini_ok else '⚠️ DETERMINISTIC FALLBACK'}")
+    zop_status = "✅ REAL & WORKING (Zop MCP Server)" if zop_ok else ("ℹ️ NOT CONFIGURED (Optional)" if not zop_token else "❌ ERROR")
+    print(f"3. Zop.dev PAT Token:                   {zop_status}")
+    print(f"4. Live Web Search (DuckDuckGo):       {'✅ REAL & WORKING (Live Discovery)' if ddg_ok else '⚠️ UNAVAILABLE / BLOCKED'}")
     print(f"5. Buddy4Study Integration:            {'✅ REAL & WORKING (Source Adapter)' if b4s_ok else '❌ ERROR'}")
 
 if __name__ == "__main__":

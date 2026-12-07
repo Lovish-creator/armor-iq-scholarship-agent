@@ -319,7 +319,7 @@ curl -X GET "https://scholar-shield.zopcloud.zop.dev/api/proof-of-non-execution"
 Run the full pytest suite (including cryptographic token assertions and proof of non-execution):
 ```bash
 # Clone and enter repo
-git clone https://github.com/Ni/armor-iq-scholarship-agent.git
+git clone https://github.com/Lovish-creator/armor-iq-scholarship-agent.git
 cd armor-iq-scholarship-agent
 
 # Set up environment
@@ -386,7 +386,7 @@ tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution
 │   ├── agent/
 │   │   ├── models.py               # StudentIntent, Plan, & Summary schemas
 │   │   ├── orchestrator.py         # Governed workflow executor with human approval gate
-│   │   └── planner.py              # Execution plan generator with Gemini 3.8 Flash
+│   │   └── planner.py              # Execution plan generator with Gemini multi-model fallback
 │   ├── armoriq/
 │   │   ├── client.py               # ArmorIQ SDK wrapper with live vs local demo detection
 │   │   └── errors.py               # Exception hierarchy (IntentMismatch, etc.)
@@ -433,7 +433,7 @@ tests/test_token_generation_failure.py::test_token_mint_failure_blocks_execution
 ## 🛠️ Technology Stack
 
 - **Intent Assurance & Governance**: ArmorIQ Intent Assurance Platform (`armoriq-sdk`)
-- **Reasoning & Planning**: Google Gemini 3.6 Flash / Deterministic Intent Planner
+- **Reasoning & Planning**: Google Gemini (3.5 Flash / 3 Flash Preview fallback) / Deterministic Intent Planner
 - **Tool Protocol**: Model Context Protocol (FastMCP / MCP JSON-RPC 2.0)
 - **Backend Framework**: Python 3.11+, FastAPI, Uvicorn, Pydantic v2, HTTPX
 - **Database & Auditing**: SQLite with WAL mode & Cryptographic Audit Trails

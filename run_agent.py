@@ -38,16 +38,17 @@ def ensure_env_defaults():
         # SDK default backend endpoint
         os.environ['ARMORIQ_BASE_URL'] = 'https://api.armoriq.ai'
 
+    port = int(os.environ.get('PORT', '8000'))
     if not os.environ.get('PORTAL_BASE_URL'):
-        os.environ['PORTAL_BASE_URL'] = 'http://127.0.0.1:8001'
+        os.environ['PORTAL_BASE_URL'] = f'http://127.0.0.1:{port}'
 
 
 if __name__ == '__main__':
     env_path = os.path.join(os.path.dirname(__file__), '.env')
     load_env_file(env_path)
+    ensure_env_defaults()
     # Debug: report whether key is loaded (do not print value)
     present = bool(os.environ.get('ARMORIQ_API_KEY'))
-    # Also report whether the .env file contains a non-empty ARMORIQ_API_KEY line
     dotenv_has = False
     dotenv_nonempty = False
     if os.path.exists(env_path):
@@ -60,6 +61,7 @@ if __name__ == '__main__':
                         dotenv_nonempty = True
                     break
 
+    port = int(os.environ.get('PORT', '8000'))
     print('ARMORIQ_KEY_PRESENT' if present else 'ARMORIQ_KEY_MISSING', 'DOTENV_HAS_KEY' if dotenv_has else 'DOTENV_NO_KEY', 'DOTENV_NONEMPTY' if dotenv_nonempty else 'DOTENV_EMPTY')
     # Start Uvicorn; app.main will read os.environ at import time
-    uvicorn.run('app.main:app', host='127.0.0.1', port=8000)
+    uvicorn.run('app.main:app', host='127.0.0.1', port=port)

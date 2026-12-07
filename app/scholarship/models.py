@@ -27,6 +27,7 @@ class ScholarshipItem(BaseModel):
     source_name: Optional[str] = None
     source: Optional[str] = None
     source_url: Optional[str] = None
+    apply_url: Optional[str] = None
     provider: Optional[str] = None
     description: Optional[str] = None
     fetched_at: Optional[str] = None

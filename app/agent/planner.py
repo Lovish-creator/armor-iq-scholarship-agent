@@ -7,6 +7,7 @@ from app.agent.models import (
     ExecutionPlan,
     PlanStep,
 )
+from app.tools.gemini_helper import generate_with_gemini
 
 logger = logging.getLogger("agent_planner")
 
@@ -18,7 +19,8 @@ class AgentPlanner:
             os.getenv("GEMINI_API_KEY")
             or os.getenv("GOOGLE_API_KEY")
         )
-        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+        self.last_model_used = self.gemini_model
 
     def create_execution_plan(
         self,
@@ -47,10 +49,8 @@ class AgentPlanner:
 
         if self.gemini_key:
             try:
-                from google import genai
-                client = genai.Client(api_key=self.gemini_key)
                 reasoning_prompt = (
-                    "Analyze this scholarship request and briefly explain the authorized workflow.\n\n"
+                    "Analyze this scholarship request and briefly explain the authorized workflow in 2-3 concise sentences.\n\n"
                     f"Student: {intent.user_name}\n"
                     f"State: {final_state}\n"
                     f"Field: {intent.target_field}\n"
@@ -58,13 +58,17 @@ class AgentPlanner:
                     f"Scholarship ID: {final_scholarship_id}\n"
                     f"User request: {intent.raw_prompt}\n"
                 )
-                response = client.models.generate_content(
-                    model=self.gemini_model,
-                    contents=reasoning_prompt,
+                text, model_used = generate_with_gemini(
+                    reasoning_prompt,
+                    api_key=self.gemini_key,
+                    preferred_model=self.gemini_model,
                 )
-                if response and response.text:
-                    gemini_reasoning_text = response.text
-                    logger.info("Gemini reasoning generated.")
+                if text:
+                    gemini_reasoning_text = text.strip()
+                    self.last_model_used = model_used or self.gemini_model
+                    logger.info(f"Gemini reasoning generated via {self.last_model_used}.")
+                else:
+                    gemini_reasoning_text = "Execution plan generated deterministically."
             except Exception as exc:
                 logger.warning(f"Gemini reasoning note: {exc}")
                 gemini_reasoning_text = "Execution plan generated deterministically."

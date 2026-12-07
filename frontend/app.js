@@ -57,11 +57,12 @@ const state = {
     },
     intent: {
         prompt: '',
-        type: 'government',
+        type: localStorage.getItem('scholarshield_intent_type') || 'government',
         simulateDrift: false,
         simulateMissingDoc: false
     },
     scholarships: [],
+    applications: [],
     latestTelemetry: null,
     pendingDraft: null,
     pendingSuggestions: null,
@@ -81,14 +82,16 @@ async function initApp() {
     // 1. Fetch runtime mode & status from real backend
     await fetchRuntimeStatus();
 
-    // 2. Hydrate user profile from state or localStorage
+    // 2. Hydrate user profile from backend DB if student ID is present
+    await fetchStudentProfileFromBackend();
     hydrateUserProfileUI();
 
-    // 3. Fetch verified scholarships from real directory API
-    await fetchScholarships();
-
-    // 4. Fetch policy and MCP tool metadata
-    await fetchPolicyAndMCPMeta();
+    // 3. Fetch verified scholarships & student applications from real backend APIs
+    await Promise.all([
+        fetchScholarships(),
+        fetchStudentApplications(),
+        fetchPolicyAndMCPMeta()
+    ]);
 
     addAuditLog('SYSTEM_BOOT', 'ScholarShield client controller initialized and connected to backend runtime.', 'cyan');
 }
@@ -193,12 +196,105 @@ function switchTab(tabName) {
         fetchAuditLogs();
     } else if (tabName === 'mcp' || tabName === 'policy') {
         fetchPolicyAndMCPMeta();
+    } else if (tabName === 'profile') {
+        fetchStudentProfileFromBackend().then(() => {
+            hydrateUserProfileUI();
+            fetchStudentApplications();
+        });
     }
 }
 
 // ============================================================
 // USER PROFILE HYDRATION & PERSISTENCE
 // ============================================================
+
+async function fetchStudentProfileFromBackend() {
+    if (!state.student.id) return false;
+    try {
+        const resp = await fetch(`/api/student/${encodeURIComponent(state.student.id)}`);
+        if (!resp.ok) {
+            return false;
+        }
+        const data = await resp.json();
+        state.student.name = data.name || state.student.name;
+        state.student.field = data.education || state.student.field;
+        state.student.state = data.state || state.student.state;
+        state.student.income = data.annual_income !== undefined ? data.annual_income : state.student.income;
+        state.student.cgpa = data.cgpa !== undefined ? data.cgpa : state.student.cgpa;
+        state.student.category = data.category || state.student.category;
+        state.student.email = data.email || state.student.email || '';
+        state.student.documents = Array.isArray(data.documents) ? data.documents : [];
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function renderVaultDocuments() {
+    const container = document.getElementById('vault-documents-list');
+    if (!container) return;
+    const docs = state.student.documents || [];
+    if (docs.length === 0) {
+        container.innerHTML = '<span class="text-muted" style="font-size:0.8rem;">No documents uploaded yet.</span>';
+        return;
+    }
+    container.innerHTML = docs.map(doc => `<span class="vault-doc-pill">📄 ${escapeHtml(doc)}</span>`).join('');
+}
+
+async function fetchStudentApplications() {
+    const container = document.getElementById('my-applications-list');
+    if (!state.student.id) {
+        if (container) container.innerHTML = '<span class="text-muted" style="font-size:0.82rem;">Save your student profile to view applications.</span>';
+        return;
+    }
+    try {
+        const resp = await fetch(`/api/applications?student_id=${encodeURIComponent(state.student.id)}`);
+        if (!resp.ok) return;
+        const apps = await resp.json();
+        state.applications = Array.isArray(apps) ? apps : [];
+        if (!container) return;
+        if (state.applications.length === 0) {
+            container.innerHTML = '<span class="text-muted" style="font-size:0.82rem;">No applications prepared or submitted yet.</span>';
+            return;
+        }
+        container.innerHTML = state.applications.map(app => {
+            const status = escapeHtml(app.status || 'PREPARED');
+            const isSubmitted = status === 'SUBMITTED';
+            const schName = escapeHtml(app.scholarship_name || app.scholarship_id || 'Scholarship');
+            const appId = escapeHtml(app.application_id || '');
+            const applyLink = app.apply_url && isValidHttpUrl(app.apply_url)
+                ? `<a href="${escapeHtml(app.apply_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-cyan); text-decoration:underline; font-size:0.78rem;">Continue on Official Apply Portal ↗</a>`
+                : (app.source_url && isValidHttpUrl(app.source_url)
+                    ? `<a href="${escapeHtml(app.source_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-indigo); text-decoration:underline; font-size:0.78rem;">Official Source ↗</a>`
+                    : '');
+            return `
+                <div class="stream-card ${isSubmitted ? 'card-allow' : ''}">
+                    <div class="stream-card-header">
+                        <span class="stream-tool-name">${schName}</span>
+                        <span class="${isSubmitted ? 'badge-allowed' : 'badge-chip chip-cyan'}">${status}</span>
+                    </div>
+                    <div class="stream-card-body">
+                        App ID: <code>${appId}</code> · Applied/Updated: ${escapeHtml(app.applied_at || '')}
+                        ${applyLink ? `<div style="margin-top:4px;">${applyLink}</div>` : ''}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    } catch (_) {}
+}
+
+function onDashboardScopeChange() {
+    const typeEl = document.getElementById('dash-type-select');
+    const promptEl = document.getElementById('dash-prompt-input');
+    if (typeEl) {
+        state.intent.type = typeEl.value || 'government';
+        localStorage.setItem('scholarshield_intent_type', state.intent.type);
+    }
+    if (promptEl) {
+        state.intent.prompt = promptEl.value.trim();
+    }
+    hydrateUserProfileUI();
+}
 
 function hydrateUserProfileUI() {
     const s = state.student;
@@ -225,15 +321,24 @@ function hydrateUserProfileUI() {
     const promptEl = document.getElementById('dash-active-prompt');
     const tgtStateEl = document.getElementById('dash-target-state');
     const tgtFieldEl = document.getElementById('dash-target-field');
+    const tgtTypeEl = document.getElementById('dash-target-type');
     const tgtIncEl = document.getElementById('dash-target-income');
+    const dashTypeSelect = document.getElementById('dash-type-select');
+    const dashPromptInput = document.getElementById('dash-prompt-input');
+
+    const typeLabelMap = { government: 'Government', private: 'Private', all: 'All Schemes' };
+    if (dashTypeSelect && state.intent.type) dashTypeSelect.value = state.intent.type;
+    if (tgtTypeEl) tgtTypeEl.textContent = typeLabelMap[state.intent.type] || 'Government';
+    if (dashPromptInput && state.intent.prompt && dashPromptInput.value !== state.intent.prompt) {
+        dashPromptInput.value = state.intent.prompt;
+    }
 
     if (s.name && s.state) {
-        if (promptEl) {
-            promptEl.textContent = `"Find ${state.intent.type || 'government'} scholarships in ${s.state} for ${s.field || 'General Higher Education'} I am eligible for and apply."`;
-        }
+        const displayPrompt = state.intent.prompt || `Find ${state.intent.type || 'government'} scholarships in ${s.state} for ${s.field || 'General Higher Education'} I am eligible for and apply.`;
+        if (promptEl) promptEl.textContent = `"${displayPrompt}"`;
         if (tgtStateEl) tgtStateEl.textContent = s.state;
         if (tgtFieldEl) tgtFieldEl.textContent = s.field || 'All Fields';
-        if (tgtIncEl) tgtIncEl.textContent = s.income ? formatCurrency(s.income) : 'Not specified';
+        if (tgtIncEl) tgtIncEl.textContent = s.income !== null && s.income !== undefined ? formatCurrency(s.income) : 'Not specified';
     } else {
         if (promptEl) {
             promptEl.textContent = '"Please configure your student profile in Profile & Vault to enable personalized discovery."';
@@ -248,43 +353,72 @@ function hydrateUserProfileUI() {
     const profEdu = document.getElementById('prof-edu');
     const profState = document.getElementById('prof-state');
     const profIncome = document.getElementById('prof-income');
+    const profCgpa = document.getElementById('prof-cgpa');
+    const profCat = document.getElementById('prof-category');
+    const profEmail = document.getElementById('prof-email');
 
     if (profName && s.name) profName.value = s.name;
     if (profEdu && s.field) profEdu.value = s.field;
     if (profState && s.state) profState.value = s.state;
-    if (profIncome && s.income) profIncome.value = s.income;
+    if (profIncome && s.income !== null && s.income !== undefined) profIncome.value = s.income;
+    if (profCgpa && s.cgpa !== null && s.cgpa !== undefined) profCgpa.value = s.cgpa;
+    if (profCat && s.category) profCat.value = s.category;
+    if (profEmail && s.email) profEmail.value = s.email;
+
+    renderVaultDocuments();
 }
 
-async function saveStudentProfile() {
+async function saveStudentProfile(silent = false) {
     const nameEl = document.getElementById('prof-name');
     const eduEl = document.getElementById('prof-edu');
     const stateEl = document.getElementById('prof-state');
     const incEl = document.getElementById('prof-income');
+    const cgpaEl = document.getElementById('prof-cgpa');
+    const catEl = document.getElementById('prof-category');
+    const emailEl = document.getElementById('prof-email');
 
-    const nameVal = nameEl ? nameEl.value.trim() : '';
-    const eduVal = eduEl ? eduEl.value.trim() : '';
-    const stateVal = stateEl ? stateEl.value.trim() : '';
-    const incVal = incEl && incEl.value ? parseInt(incEl.value, 10) : null;
+    const nameVal = state.student.name || (nameEl ? nameEl.value.trim() : '');
+    const eduVal = (eduEl && eduEl.value.trim()) ? eduEl.value.trim() : (state.student.field || '');
+    const stateVal = (stateEl && stateEl.value.trim()) ? stateEl.value.trim() : (state.student.state || '');
+    const incVal = (incEl && incEl.value !== '') ? parseInt(incEl.value, 10) : state.student.income;
+    const cgpaVal = (cgpaEl && cgpaEl.value !== '') ? parseFloat(cgpaEl.value) : state.student.cgpa;
+    const catVal = (catEl && catEl.value) ? catEl.value : (state.student.category || 'General');
+    const emailVal = (emailEl && emailEl.value.trim()) ? emailEl.value.trim() : (state.student.email || null);
 
-    if (!nameVal || !stateVal) {
-        showToast('Please provide at least Full Name and Home State.', 'amber');
-        return;
+    // Prefer form inputs when on profile submit
+    const formName = nameEl && nameEl.value.trim() ? nameEl.value.trim() : nameVal;
+    const formState = stateEl && stateEl.value.trim() ? stateEl.value.trim() : stateVal;
+
+    if (!formName || !formState) {
+        if (!silent) showToast('Please provide at least Full Name and Home State.', 'amber');
+        return false;
     }
 
     if (!state.student.id) {
         state.student.id = 'stu-' + generateUUID().substring(0, 12);
     }
 
-    state.student.name = nameVal;
+    state.student.name = formName;
     state.student.field = eduVal;
-    state.student.state = stateVal;
+    state.student.state = formState;
     state.student.income = incVal;
+    state.student.cgpa = Number.isFinite(cgpaVal) ? cgpaVal : null;
+    state.student.category = catVal;
+    state.student.email = emailVal || '';
 
     localStorage.setItem('scholarshield_student_id', state.student.id);
-    localStorage.setItem('scholarshield_student_name', nameVal);
-    localStorage.setItem('scholarshield_student_field', eduVal);
-    localStorage.setItem('scholarshield_student_state', stateVal);
-    if (incVal !== null) localStorage.setItem('scholarshield_student_income', String(incVal));
+    localStorage.setItem('scholarshield_student_name', state.student.name);
+    localStorage.setItem('scholarshield_student_field', state.student.field);
+    localStorage.setItem('scholarshield_student_state', state.student.state);
+    if (state.student.income !== null && state.student.income !== undefined) {
+        localStorage.setItem('scholarshield_student_income', String(state.student.income));
+    }
+    if (state.student.cgpa !== null && state.student.cgpa !== undefined) {
+        localStorage.setItem('scholarshield_student_cgpa', String(state.student.cgpa));
+    } else {
+        localStorage.removeItem('scholarshield_student_cgpa');
+    }
+    localStorage.setItem('scholarshield_student_category', state.student.category);
 
     hydrateUserProfileUI();
 
@@ -295,12 +429,13 @@ async function saveStudentProfile() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 student_id: state.student.id,
-                name: nameVal,
-                education: eduVal,
-                state: stateVal,
-                annual_income: incVal,
+                name: state.student.name,
+                education: state.student.field,
+                state: state.student.state,
+                annual_income: state.student.income,
                 category: state.student.category || 'General',
-                cgpa: state.student.cgpa
+                cgpa: state.student.cgpa,
+                email: state.student.email || null
             })
         });
 
@@ -308,15 +443,23 @@ async function saveStudentProfile() {
             const errData = await resp.json().catch(() => ({}));
             throw new Error(errData.detail || `Registration failed with status ${resp.status}`);
         }
+        const savedData = await resp.json();
+        if (savedData.student && Array.isArray(savedData.student.documents)) {
+            state.student.documents = savedData.student.documents;
+            renderVaultDocuments();
+        }
 
-        showToast(`✓ Profile saved for ${nameVal} (${stateVal})!`, 'emerald');
-        addAuditLog('PROFILE_SAVED', `Student profile registered in backend: ${nameVal}, ${stateVal}`, 'green');
+        if (!silent) {
+            showToast(`✓ Profile saved for ${state.student.name} (${state.student.state})!`, 'emerald');
+            addAuditLog('PROFILE_SAVED', `Student profile registered in backend: ${state.student.name}, ${state.student.state}`, 'green');
+        }
+        await fetchScholarships();
+        return true;
     } catch (err) {
         showToast(`Backend Profile Sync Error: ${err.message}`, 'rose');
         addAuditLog('PROFILE_ERROR', `Profile registration failed: ${err.message}`, 'red');
+        return false;
     }
-
-    await fetchScholarships();
 }
 
 // ============================================================
@@ -362,7 +505,11 @@ async function handleDocumentUpload() {
         }
 
         const data = await resp.json();
-        state.student.documents.push(file.name);
+        if (!state.student.documents.includes(file.name)) {
+            state.student.documents.push(file.name);
+        }
+        await fetchStudentProfileFromBackend();
+        renderVaultDocuments();
 
         showToast(`✓ Document '${file.name}' verified and uploaded!`, 'emerald');
         addAuditLog('DOC_UPLOAD', `Uploaded document '${file.name}' (${docType}) successfully.`, 'green');
@@ -404,6 +551,8 @@ function applyUploadedSuggestions() {
     }
     if (sug.cgpa) {
         state.student.cgpa = parseFloat(sug.cgpa);
+        const cgpaEl = document.getElementById('prof-cgpa');
+        if (cgpaEl) cgpaEl.value = state.student.cgpa;
     }
 
     saveStudentProfile();
@@ -443,14 +592,21 @@ async function fetchScholarships(type = null, stateFilter = null) {
 async function fetchLiveScholarships() {
     const filterType = document.getElementById('filter-type')?.value || 'all';
     const filterState = document.getElementById('filter-state')?.value || (state.student.state || '');
+    const filterQuery = document.getElementById('filter-query')?.value.trim() || '';
+    const searchBtn = document.getElementById('btn-live-search');
 
     const params = new URLSearchParams();
     if (filterType && filterType !== 'all') params.append('type', filterType);
     if (filterState && filterState !== 'All India') params.append('state', filterState);
     if (state.student.field) params.append('field', state.student.field);
+    if (filterQuery) params.append('q', filterQuery);
 
+    if (searchBtn) {
+        searchBtn.disabled = true;
+        searchBtn.textContent = '⏳ Searching...';
+    }
     showToast('Performing live web search for verified schemes...', 'cyan');
-    addAuditLog('LIVE_SEARCH', `Querying live web sources for ${filterState || 'All India'}...`, 'purple');
+    addAuditLog('LIVE_SEARCH', `Querying live web sources for ${filterQuery || filterState || 'All India'}...`, 'purple');
 
     try {
         const resp = await fetch(`/api/scholarships/search?${params.toString()}`);
@@ -460,17 +616,16 @@ async function fetchLiveScholarships() {
         }
 
         const data = await resp.json();
-        const results = data.results || [];
+        const results = data.scholarships || data.results || [];
         const reason = data.reason || '';
 
         if (results.length > 0) {
-            // Merge into state.scholarships without duplicates
-            const existingIds = new Set(state.scholarships.map(s => s.scholarship_id));
-            results.forEach(item => {
-                if (!existingIds.has(item.scholarship_id)) {
-                    state.scholarships.unshift(item);
-                }
-            });
+            const byId = new Map(state.scholarships.map(s => [s.scholarship_id, s]));
+            results.forEach(item => byId.set(item.scholarship_id, item));
+            state.scholarships = [
+                ...results,
+                ...Array.from(byId.values()).filter(s => !results.some(r => r.scholarship_id === s.scholarship_id))
+            ];
             renderScholarships();
             showToast(`✓ Discovered ${results.length} live scholarship(s) with verified provenance!`, 'emerald');
             addAuditLog('SEARCH_SUCCESS', `Found ${results.length} verified live scholarships.`, 'green');
@@ -481,11 +636,22 @@ async function fetchLiveScholarships() {
     } catch (err) {
         showToast(`Live Search Error: ${err.message}`, 'rose');
         addAuditLog('SEARCH_ERROR', `Live web search failed: ${err.message}`, 'red');
+    } finally {
+        if (searchBtn) {
+            searchBtn.disabled = false;
+            searchBtn.textContent = '🔍 Search Live Web';
+        }
     }
 }
 
 function filterScholarships() {
     fetchScholarships();
+}
+
+function _pickEvidenceQuote(evidence) {
+    if (!evidence || typeof evidence !== 'object') return null;
+    const raw = evidence.raw_quote || evidence.income_limit || evidence.amount || evidence.deadline || evidence.min_cgpa || evidence.eligible_states || evidence.eligible_fields;
+    return raw ? String(raw) : null;
 }
 
 function renderScholarships() {
@@ -496,8 +662,9 @@ function renderScholarships() {
         grid.innerHTML = `
             <div style="grid-column: 1 / -1; padding: 40px; text-align: center; color: var(--text-muted); background: var(--bg-surface); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
                 <div style="font-size: 2rem; margin-bottom: 8px;">🔍</div>
-                <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 4px;">No scholarships found</div>
-                <div style="font-size: 0.85rem;">Click "Refresh / Search Live" to discover active scholarships from official portals.</div>
+                <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 4px;">No scholarships in directory yet</div>
+                <div style="font-size: 0.85rem; margin-bottom:14px;">Click <strong>"Search Live Web"</strong> above to discover active real scholarships from official Indian portals &amp; Buddy4Study.</div>
+                <button type="button" class="btn-primary-sm" onclick="fetchLiveScholarships()">🔍 Search Live Web Now</button>
             </div>
         `;
         return;
@@ -506,17 +673,20 @@ function renderScholarships() {
     grid.innerHTML = state.scholarships.map(sch => {
         const id = escapeHtml(sch.scholarship_id || sch.id);
         const name = escapeHtml(sch.name || 'Untitled Scholarship');
-        const schType = escapeHtml((sch.scholarship_type || sch.category || 'government').toLowerCase());
+        const schType = escapeHtml((sch.scholarship_type || sch.category || 'unknown').toLowerCase());
         const provider = escapeHtml(sch.provider || 'Official Authority');
         const amountDisplay = sch.amount ? formatCurrency(sch.amount) : 'Amount Unspecified';
         const deadline = sch.deadline ? escapeHtml(sch.deadline) : 'Unavailable';
         const sourceName = escapeHtml(sch.source_name || sch.source || 'Official Portal');
         const sourceUrl = sch.source_url && isValidHttpUrl(sch.source_url) ? sch.source_url : null;
+        const applyUrl = sch.apply_url && isValidHttpUrl(sch.apply_url) ? sch.apply_url : null;
         const fetchedAt = sch.fetched_at ? escapeHtml(sch.fetched_at) : null;
+        const statesList = Array.isArray(sch.eligible_states) && sch.eligible_states.length ? escapeHtml(sch.eligible_states.join(', ')) : 'Not specified';
+        const fieldsList = Array.isArray(sch.eligible_fields) && sch.eligible_fields.length ? escapeHtml(sch.eligible_fields.join(', ')) : 'Not specified';
+        const reqDocs = Array.isArray(sch.required_documents) && sch.required_documents.length ? escapeHtml(sch.required_documents.join(', ')) : 'Not specified';
 
-        // Evidence quote if present
-        const evidence = sch.evidence || {};
-        const evidenceQuote = evidence.raw_quote ? escapeHtml(evidence.raw_quote) : null;
+        const pickedQuote = _pickEvidenceQuote(sch.evidence);
+        const evidenceQuote = pickedQuote ? escapeHtml(pickedQuote) : null;
 
         const isB4S = sourceName.toLowerCase().includes('buddy4study');
         const sourceBadge = isB4S
@@ -530,6 +700,10 @@ function renderScholarships() {
         const sourceLink = sourceUrl
             ? `<a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-indigo); font-size:0.75rem; text-decoration:underline;">Official Source ↗</a>`
             : '<span class="text-muted" style="font-size:0.75rem;">Source URL Unavailable</span>';
+
+        const applyLinkHtml = applyUrl
+            ? ` · <a href="${escapeHtml(applyUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-cyan); font-size:0.75rem; text-decoration:underline;">Official Apply Portal ↗</a>`
+            : '';
 
         return `
         <div class="sch-card" id="card-${id}">
@@ -545,20 +719,26 @@ function renderScholarships() {
                 <div class="sch-amount font-mono">${amountDisplay}</div>
                 <div class="sch-criteria-list">
                     <div><strong>Provider:</strong> ${provider}</div>
-                    <div><strong>Income Limit:</strong> ${sch.income_limit ? formatCurrency(sch.income_limit) : 'None / Not stated'}</div>
+                    <div><strong>States:</strong> ${statesList}</div>
+                    <div><strong>Eligible Courses/Fields:</strong> ${fieldsList}</div>
+                    <div><strong>Income Limit:</strong> ${sch.income_limit ? formatCurrency(sch.income_limit) : 'Not stated'}</div>
                     <div><strong>Min CGPA:</strong> ${sch.min_cgpa ? escapeHtml(sch.min_cgpa) : 'Not specified'}</div>
+                    <div><strong>Required Docs:</strong> ${reqDocs}</div>
                     <div><strong>Deadline:</strong> ${deadline}</div>
                     ${fetchedAt ? `<div class="font-mono text-muted" style="font-size:0.7rem;">Fetched: ${fetchedAt}</div>` : ''}
                     ${evidenceQuote ? `<div style="font-size:0.72rem; color:var(--text-secondary); margin-top:4px; font-style:italic; border-left: 2px solid var(--border-highlight); padding-left:6px;">"${evidenceQuote}"</div>` : ''}
-                    <div style="margin-top:6px;"><strong>Provenance:</strong> ${sourceLink}</div>
+                    <div style="margin-top:6px;"><strong>Provenance:</strong> ${sourceLink}${applyLinkHtml}</div>
                 </div>
             </div>
-            <div class="sch-actions-row" style="margin-top:14px; display:flex; gap:8px;">
-                <button class="btn-primary-sm" onclick="checkSpecificEligibility('${id}')">
+            <div class="sch-actions-row">
+                <button class="btn-primary-sm" onclick="runWorkflowForScholarship('${id}')">
+                    ⚡ Apply Safely (Agent)
+                </button>
+                <button class="btn-outline" onclick="checkSpecificEligibility('${id}')">
                     Check Eligibility
                 </button>
-                <button class="btn-outline" style="font-size:0.78rem; padding:6px 12px;" onclick="prepareApplicationDraft('${id}')">
-                    Prepare Draft
+                <button class="btn-outline" onclick="prepareApplicationDraft('${id}')">
+                    Save Draft
                 </button>
             </div>
             <div id="elig-breakdown-${id}" style="margin-top:10px;"></div>
@@ -665,7 +845,7 @@ async function prepareApplicationDraft(scholarshipId) {
         return;
     }
 
-    showToast('Preparing application draft...', 'cyan');
+    showToast('Saving application draft to portal...', 'cyan');
 
     try {
         const resp = await fetch('/api/applications/draft', {
@@ -684,31 +864,81 @@ async function prepareApplicationDraft(scholarshipId) {
 
         const res = await resp.json();
         const draft = res.draft || res;
-        state.pendingDraft = {
-            student_id: state.student.id,
-            scholarship_id: scholarshipId,
-            application_id: draft.application_id || `APP-${state.student.id}-${scholarshipId}`,
-            intent_token: 'pending_agent_approval'
-        };
-
-        showToast(`✓ Application Draft ${draft.application_id || ''} prepared. Ready for human review.`, 'indigo');
+        showToast(`✓ Draft ${draft.application_id || ''} saved. Click "Apply Safely (Agent)" to verify eligibility & submit via ArmorIQ.`, 'emerald');
         addAuditLog('DRAFT_PREPARED', `Draft created for scholarship ${scholarshipId}.`, 'cyan');
-        switchTab('dashboard');
+        fetchStudentApplications();
     } catch (err) {
         showToast(`Draft Preparation Failed: ${err.message}`, 'rose');
         addAuditLog('DRAFT_ERROR', `Failed draft for ${scholarshipId}: ${err.message}`, 'red');
     }
 }
 
+async function runWorkflowForScholarship(scholarshipId) {
+    if (!state.student.name || !state.student.state) {
+        showToast('Please complete your Student Profile before running the agent.', 'amber');
+        switchTab('profile');
+        return;
+    }
+    const cardObj = state.scholarships.find(s => (s.scholarship_id || s.id) === scholarshipId);
+    if (cardObj && cardObj.scholarship_type) {
+        state.intent.type = cardObj.scholarship_type.toLowerCase();
+        localStorage.setItem('scholarshield_intent_type', state.intent.type);
+        hydrateUserProfileUI();
+    }
+    switchTab('dashboard');
+    await executeWorkflowFromDashboard(scholarshipId);
+}
+
+function renderDiscoveredCandidates(candidates) {
+    const card = document.getElementById('dash-discovered-card');
+    const list = document.getElementById('dash-discovered-list');
+    if (!card || !list) return;
+
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+        card.classList.add('hidden');
+        list.innerHTML = '';
+        return;
+    }
+
+    card.classList.remove('hidden');
+    list.innerHTML = candidates.map(c => {
+        const sid = escapeHtml(c.scholarship_id || '');
+        const sname = escapeHtml(c.name || sid);
+        const stype = escapeHtml((c.scholarship_type || 'unknown').toUpperCase());
+        const deadline = c.deadline ? escapeHtml(c.deadline) : 'Deadline N/A';
+        const srcUrl = c.source_url && isValidHttpUrl(c.source_url)
+            ? `<a href="${escapeHtml(c.source_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-indigo); text-decoration:underline;">Source ↗</a>`
+            : '';
+        const applyUrl = c.apply_url && isValidHttpUrl(c.apply_url)
+            ? `<a href="${escapeHtml(c.apply_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-cyan); text-decoration:underline;">Apply Portal ↗</a>`
+            : '';
+        return `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; background:rgba(0,0,0,0.3); border:1px solid var(--border-subtle); border-radius:6px; padding:8px 10px; font-size:0.78rem;">
+                <div>
+                    <div><strong>${sname}</strong> <span class="badge-chip chip-cyan">${stype}</span></div>
+                    <div class="text-muted font-mono" style="font-size:0.7rem;">${sid} · Deadline: ${deadline} ${srcUrl ? '· ' + srcUrl : ''} ${applyUrl ? '· ' + applyUrl : ''}</div>
+                </div>
+                <button type="button" class="btn-outline" style="padding:4px 8px; font-size:0.72rem; white-space:nowrap;" onclick="runWorkflowForScholarship('${sid}')">Target</button>
+            </div>
+        `;
+    }).join('');
+}
+
 // ============================================================
 // GOVERNED AGENT WORKFLOW ORCHESTRATION
 // ============================================================
 
-async function executeWorkflowFromDashboard() {
+async function executeWorkflowFromDashboard(targetScholarshipId = null) {
     if (!state.student.name || !state.student.state) {
         showToast('Please complete your Student Profile before running the agent workflow.', 'amber');
         switchTab('profile');
         return;
+    }
+
+    // Ensure backend DB has latest student profile before eligibility check runs
+    if (!state.student.id) {
+        const ok = await saveStudentProfile(true);
+        if (!ok) return;
     }
 
     const runBtn = document.getElementById('dash-run-btn');
@@ -717,11 +947,13 @@ async function executeWorkflowFromDashboard() {
     const secAlert = document.getElementById('dash-security-alert');
     const demAlert = document.getElementById('dash-demand-alert');
     const appAlert = document.getElementById('dash-approval-alert');
+    const discCard = document.getElementById('dash-discovered-card');
 
     // Reset UI banners
     if (secAlert) secAlert.classList.add('hidden');
     if (demAlert) demAlert.classList.add('hidden');
     if (appAlert) appAlert.classList.add('hidden');
+    if (discCard) discCard.classList.add('hidden');
     resetPipelineSteps();
 
     // Lock Button
@@ -746,11 +978,14 @@ async function executeWorkflowFromDashboard() {
     const payload = {
         student_id: state.student.id,
         student_name: state.student.name,
-        raw_prompt: state.intent.prompt || `Find ${state.intent.type || 'government'} engineering scholarships in ${state.student.state} I am eligible for and apply.`,
+        raw_prompt: state.intent.prompt || `Find ${state.intent.type || 'government'} scholarships in ${state.student.state} for ${state.student.field || 'Engineering'} I am eligible for and apply.`,
         scholarship_type: state.intent.type || 'government',
         target_state: state.student.state,
         target_field: state.student.field || 'Engineering',
         annual_income: state.student.income,
+        category: state.student.category || 'General',
+        cgpa: state.student.cgpa,
+        scholarship_id: targetScholarshipId || null,
         simulate_out_of_scope_violation: simDrift,
         simulate_missing_document: simMissingDoc
     };
@@ -759,7 +994,7 @@ async function executeWorkflowFromDashboard() {
         // Step 2: Planning & Capture
         setPipelineStep(1, 'done');
         setPipelineStep(2, 'active');
-        appendStreamCard('02. Plan Synthesis', 'gemini.planner', 'Gemini planner synthesized execution steps conforming to declared policy.', 'ALLOW');
+        appendStreamCard('02. Plan Synthesis', 'gemini.planner', 'Gemini planner synthesizing governed workflow conforming to ArmorIQ policy.', 'ALLOW');
 
         // Step 3: Call real backend agent run endpoint
         setPipelineStep(2, 'done');
@@ -782,21 +1017,33 @@ async function executeWorkflowFromDashboard() {
         setPipelineStep(3, 'done');
         setPipelineStep(4, 'active');
 
-        // Update real telemetry cards
+        // Update real telemetry cards & discovered candidates
         updateTelemetryCard(data);
+        renderDiscoveredCandidates(data.discovered_scholarships || []);
 
         // Render real step executions
         renderExecutionStream(data, streamContainer);
 
-        // Human Approval Gate Check
-        if (data.status === 'AWAITING_APPROVAL') {
+        const eligStep = (data.step_results || []).find(s => s.action === 'check_eligibility');
+        const eligInner = eligStep && eligStep.details && eligStep.details.result
+            ? (eligStep.details.result.result || eligStep.details.result)
+            : null;
+        const missingDocs = eligInner && Array.isArray(eligInner.missing_documents) ? eligInner.missing_documents : [];
+
+        if (data.status === 'NO_RESULTS') {
+            setPipelineStep(2, 'blocked');
+            setPipelineStep(4, 'blocked');
+            appendStreamCard('No Matching Live Results', 'scholarship.search_scholarships', data.gemini_reasoning || 'No verified scholarships matched your filters on live sources.', 'BLOCK');
+            showToast('No matching live scholarships found. Try broadening State to "All India" or Type to "all".', 'amber');
+            addAuditLog('NO_RESULTS', 'Live search returned no matching scholarships for current constraints.', 'amber');
+        } else if (data.status === 'AWAITING_APPROVAL') {
             setPipelineStep(4, 'done');
             setPipelineStep(5, 'active');
 
             state.pendingDraft = {
                 student_id: state.student.id,
                 scholarship_id: data.selected_scholarship_id,
-                application_id: data.application_id || 'APP-DRAFT',
+                application_id: data.application_id || `APP-${state.student.id}-${data.selected_scholarship_id}`,
                 intent_token: data.intent_token
             };
 
@@ -806,11 +1053,16 @@ async function executeWorkflowFromDashboard() {
         } else if (data.status === 'BLOCKED' || (data.blocked_steps && data.blocked_steps > 0)) {
             setPipelineStep(4, 'blocked');
             setPipelineStep(5, 'done');
-            showSecurityAlert(data);
-            showToast('⚠️ Consequential Action Blocked by ArmorIQ Policy Sentry', 'rose');
-            addAuditLog('ACTION_BLOCKED', 'Consequential write blocked by ArmorIQ policy.', 'red');
+            if (simMissingDoc || missingDocs.length > 0) {
+                showDemandAlert(missingDocs.length > 0 ? missingDocs.join(', ') : 'income_certificate.pdf');
+                showToast(`📄 Submission Blocked: Upload required document(s): ${missingDocs.join(', ') || 'income_certificate.pdf'}`, 'amber');
+            } else {
+                showSecurityAlert(data);
+                showToast('⚠️ Consequential Action Blocked by ArmorIQ Policy Sentry', 'rose');
+            }
+            addAuditLog('ACTION_BLOCKED', 'Consequential write blocked by ArmorIQ/eligibility fail-closed gate.', 'red');
         } else if (simMissingDoc) {
-            setPipelineStep(4, 'active');
+            setPipelineStep(4, 'blocked');
             setPipelineStep(5, 'done');
             showDemandAlert('income_certificate.pdf');
             showToast('📄 Application Halted: Mandatory Certificate Required', 'amber');
@@ -822,6 +1074,8 @@ async function executeWorkflowFromDashboard() {
         }
 
         updateThoughtStream(data);
+        fetchScholarships();
+        fetchStudentApplications();
 
     } catch (err) {
         // Fail closed and loud
@@ -853,11 +1107,18 @@ function showApprovalAlert(data) {
     if (alertBox) alertBox.classList.remove('hidden');
     if (schNameEl) schNameEl.textContent = data.selected_scholarship_name || data.selected_scholarship_id || 'Discovered Scholarship';
     if (detailsEl) {
+        const srcLink = data.selected_scholarship_url && isValidHttpUrl(data.selected_scholarship_url)
+            ? `<a href="${escapeHtml(data.selected_scholarship_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-indigo); text-decoration:underline;">Official Source ↗</a>`
+            : '';
+        const appLink = data.selected_apply_url && isValidHttpUrl(data.selected_apply_url)
+            ? `<a href="${escapeHtml(data.selected_apply_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-cyan); text-decoration:underline;">Official Apply Portal ↗</a>`
+            : '';
         detailsEl.innerHTML = `
             <div>• <strong>Student:</strong> ${escapeHtml(state.student.name)} (${escapeHtml(state.student.state)})</div>
-            <div>• <strong>Scholarship ID:</strong> ${escapeHtml(data.selected_scholarship_id || '')}</div>
+            <div>• <strong>Scholarship:</strong> ${escapeHtml(data.selected_scholarship_name || '')} (<code>${escapeHtml(data.selected_scholarship_id || '')}</code>)</div>
             <div>• <strong>Draft Application ID:</strong> ${escapeHtml(data.application_id || 'Generated')}</div>
             <div>• <strong>Intent Token:</strong> <span class="text-cyan">${escapeHtml(data.intent_token || 'Bound')}</span></div>
+            ${(srcLink || appLink) ? `<div style="margin-top:4px;">• <strong>Portal Links:</strong> ${srcLink} ${appLink}</div>` : ''}
         `;
     }
 }
@@ -891,10 +1152,14 @@ async function approveCurrentApplication() {
         if (appAlert) appAlert.classList.add('hidden');
 
         setPipelineStep(5, 'done');
-        appendStreamCard('05. Submission Authorized & Executed', 'scholarship.submit_application', `Application successfully submitted. Official App ID: ${res.application_id || state.pendingDraft.application_id}`, 'ALLOW');
+        const officialPortalMsg = res.apply_url && isValidHttpUrl(res.apply_url)
+            ? ` Official Apply Portal: ${res.apply_url}`
+            : '';
+        appendStreamCard('05. Submission Authorized & Executed', 'scholarship.submit_application', `Application successfully submitted. Official App ID: ${res.application_id || state.pendingDraft.application_id}.${officialPortalMsg}`, 'ALLOW');
         showToast('✓ Application successfully submitted with explicit student approval!', 'emerald');
         addAuditLog('APPLICATION_SUBMITTED', `Application ${res.application_id || state.pendingDraft.application_id} submitted with human consent.`, 'green');
         state.pendingDraft = null;
+        fetchStudentApplications();
     } catch (err) {
         showToast(`Approval Submission Failed: ${err.message}`, 'rose');
         addAuditLog('APPROVAL_FAILED', `Submission failed: ${err.message}`, 'red');
@@ -1030,14 +1295,15 @@ function updateThoughtStream(data) {
 
     const stepsCompleted = data.completed_steps || 0;
     const stepsBlocked = data.blocked_steps || 0;
-    const model = data.llm_model || 'gemini-3.8-flash';
+    const model = data.llm_model || (state.runtimeStatus && state.runtimeStatus.gemini_model) || 'gemini-3.5-flash';
 
     streamBox.textContent = `[Model] Execution synthesized via ${model}
 [Plan Capture] Captured plan ID: ${data.plan_id || 'Unavailable'}
 [Governance Engine] Mode: ${data.mode || 'local_demo'} · Provider: ${data.token_provider || 'Local Fallback'}
 [Completed Steps] ${stepsCompleted} tool steps authorized
 [Blocked Steps] ${stepsBlocked} steps intercepted before execution
-[Workflow Status] ${data.status || 'DONE'}`;
+[Workflow Status] ${data.status || 'DONE'}
+${data.gemini_reasoning ? '\n[Reasoning]\n' + data.gemini_reasoning : ''}`;
 }
 
 // ============================================================
@@ -1086,18 +1352,23 @@ async function fetchAuditLogs() {
         const resp = await fetch('/api/audit-logs');
         if (!resp.ok) return;
         const data = await resp.json();
-        const logs = data.logs || [];
+        const logs = Array.isArray(data) ? data : (data.logs || []);
         if (logs.length > 0) {
             const terminalBody = document.getElementById('audit-terminal-body');
             if (terminalBody) {
                 terminalBody.innerHTML = '';
                 logs.forEach(l => {
+                    const decision = l.armoriq_decision || l.decision || 'INFO';
+                    const tagColor = decision === 'ALLOW' ? 'green' : (decision === 'BLOCK' || decision === 'HOLD' ? 'red' : 'cyan');
+                    const actionName = l.action || l.event || 'tool_event';
+                    const targetInfo = l.target_scholarship_id ? ` [${l.target_scholarship_id}]` : '';
+                    const msgText = l.detail || l.message || (l.details ? JSON.stringify(l.details) : '');
                     const line = document.createElement('div');
                     line.className = 't-line';
                     line.innerHTML = `
                         <span class="t-timestamp">${escapeHtml(l.timestamp || '')}</span>
-                        <span class="t-tag t-tag-${escapeHtml(l.decision || 'cyan')}">${escapeHtml(l.action || l.event)}</span>
-                        ${escapeHtml(l.message || JSON.stringify(l.details || ''))}
+                        <span class="t-tag t-tag-${tagColor}">${escapeHtml(decision)} · ${escapeHtml(actionName)}${escapeHtml(targetInfo)}</span>
+                        <span>${escapeHtml(msgText)}</span>
                     `;
                     terminalBody.appendChild(line);
                 });
@@ -1121,17 +1392,44 @@ function exportAuditLogJSON() {
 
 async function fetchPolicyAndMCPMeta() {
     try {
+        const endpointEl = document.getElementById('mcp-endpoint-url');
+        if (endpointEl) endpointEl.textContent = `${window.location.origin}/mcp`;
+
         const [policyResp, mcpResp] = await Promise.all([
             fetch('/api/policy'),
             fetch('/api/mcp/tools')
         ]);
         if (policyResp.ok) {
             const pData = await policyResp.json();
-            // Could hydrate policy view if required
+            const allowedEl = document.getElementById('policy-allowed-actions');
+            const deniedEl = document.getElementById('policy-denied-actions');
+            const policyBlock = pData.policy || {};
+            const rules = pData.rules || {};
+            const allowedList = policyBlock.allow || rules.allowed_tools || [];
+            const deniedList = policyBlock.deny || rules.denied_tools || [];
+            if (allowedEl && Array.isArray(allowedList)) {
+                allowedEl.innerHTML = allowedList.length > 0
+                    ? allowedList.map(t => `✓ ${escapeHtml(t)}`).join('<br>')
+                    : '<span class="text-muted">None specified</span>';
+            }
+            if (deniedEl && Array.isArray(deniedList)) {
+                deniedEl.innerHTML = deniedList.length > 0
+                    ? deniedList.map(t => `✕ ${escapeHtml(t)}`).join('<br>')
+                    : '<span class="text-muted">Default deny any unlisted tool</span>';
+            }
         }
         if (mcpResp.ok) {
             const mData = await mcpResp.json();
-            // Could hydrate mcp tools view if required
+            const toolsEl = document.getElementById('mcp-tools-list');
+            if (toolsEl && Array.isArray(mData.tools)) {
+                toolsEl.innerHTML = mData.tools.map(t => {
+                    const isSubmit = t.name === 'submit_application';
+                    const badge = isSubmit
+                        ? '<span class="badge-block">PROTECTED WRITE</span>'
+                        : (t.name === 'prepare_application' ? '[SAFE WRITE]' : '[READ]');
+                    return `<div>• <strong>${escapeHtml(mData.server || 'scholarship')}.${escapeHtml(t.name)}</strong> ${badge}<div class="text-muted" style="font-size:0.74rem; padding-left:12px;">${escapeHtml(t.description || '')}</div></div>`;
+                }).join('');
+            }
         }
     } catch (_) {}
 }
@@ -1210,11 +1508,17 @@ function openOrderModal() {
     const eduEl = document.getElementById('modal-edu');
     const stateEl = document.getElementById('modal-state');
     const incEl = document.getElementById('modal-income');
+    const typeEl = document.getElementById('modal-type');
+    const cgpaEl = document.getElementById('modal-cgpa');
+    const promptEl = document.getElementById('modal-prompt');
 
     if (nameEl && state.student.name) nameEl.value = state.student.name;
     if (eduEl && state.student.field) eduEl.value = state.student.field;
     if (stateEl && state.student.state) stateEl.value = state.student.state;
-    if (incEl && state.student.income) incEl.value = state.student.income;
+    if (incEl && state.student.income !== null && state.student.income !== undefined) incEl.value = state.student.income;
+    if (typeEl && state.intent.type) typeEl.value = state.intent.type;
+    if (cgpaEl && state.student.cgpa !== null && state.student.cgpa !== undefined) cgpaEl.value = state.student.cgpa;
+    if (promptEl && state.intent.prompt) promptEl.value = state.intent.prompt;
 }
 
 function closeOrderModal() {
@@ -1222,22 +1526,43 @@ function closeOrderModal() {
     if (modal) modal.classList.add('hidden');
 }
 
-function submitOrderModal() {
+async function submitOrderModal() {
     const nameEl = document.getElementById('modal-name');
     const eduEl = document.getElementById('modal-edu');
     const stateEl = document.getElementById('modal-state');
     const incEl = document.getElementById('modal-income');
+    const typeEl = document.getElementById('modal-type');
+    const cgpaEl = document.getElementById('modal-cgpa');
     const promptEl = document.getElementById('modal-prompt');
 
     if (nameEl && nameEl.value) state.student.name = nameEl.value.trim();
     if (eduEl && eduEl.value) state.student.field = eduEl.value.trim();
     if (stateEl && stateEl.value) state.student.state = stateEl.value.trim();
-    if (incEl && incEl.value) state.student.income = parseInt(incEl.value, 10);
-    if (promptEl && promptEl.value) state.intent.prompt = promptEl.value.trim();
+    if (incEl && incEl.value !== '') state.student.income = parseInt(incEl.value, 10);
+    if (typeEl && typeEl.value) {
+        state.intent.type = typeEl.value;
+        localStorage.setItem('scholarshield_intent_type', state.intent.type);
+    }
+    if (cgpaEl && cgpaEl.value !== '') {
+        state.student.cgpa = parseFloat(cgpaEl.value);
+    }
+    state.intent.prompt = promptEl && promptEl.value ? promptEl.value.trim() : '';
+
+    // Sync profile form fields so saveStudentProfile uses updated modal values
+    const profName = document.getElementById('prof-name');
+    const profEdu = document.getElementById('prof-edu');
+    const profState = document.getElementById('prof-state');
+    const profInc = document.getElementById('prof-income');
+    const profCgpa = document.getElementById('prof-cgpa');
+    if (profName) profName.value = state.student.name;
+    if (profEdu) profEdu.value = state.student.field;
+    if (profState) profState.value = state.student.state;
+    if (profInc && state.student.income !== null) profInc.value = state.student.income;
+    if (profCgpa && state.student.cgpa !== null && state.student.cgpa !== undefined) profCgpa.value = state.student.cgpa;
 
     closeOrderModal();
-    saveStudentProfile();
-    executeWorkflowFromDashboard();
+    await saveStudentProfile();
+    await executeWorkflowFromDashboard();
 }
 
 // ============================================================
@@ -1261,7 +1586,10 @@ function showToast(message, color = 'cyan') {
 
 // Global Window Exports
 window.switchTab = switchTab;
+window.onDashboardScopeChange = onDashboardScopeChange;
 window.executeWorkflowFromDashboard = executeWorkflowFromDashboard;
+window.runWorkflowForScholarship = runWorkflowForScholarship;
+window.fetchStudentApplications = fetchStudentApplications;
 window.openOrderModal = openOrderModal;
 window.closeOrderModal = closeOrderModal;
 window.submitOrderModal = submitOrderModal;
@@ -1270,6 +1598,7 @@ window.handleDocumentUpload = handleDocumentUpload;
 window.applyUploadedSuggestions = applyUploadedSuggestions;
 window.exportAuditLogJSON = exportAuditLogJSON;
 window.fetchLiveScholarships = fetchLiveScholarships;
+window.fetchScholarships = fetchScholarships;
 window.filterScholarships = filterScholarships;
 window.checkSpecificEligibility = checkSpecificEligibility;
 window.prepareApplicationDraft = prepareApplicationDraft;

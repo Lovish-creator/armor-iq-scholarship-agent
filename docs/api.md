@@ -12,8 +12,8 @@ Returns service health and readiness status.
 ```json
 {
   "status": "ok",
-  "service": "scholarshield-portal",
-  "armoriq": "ready"
+  "service": "scholarshield",
+  "armoriq": "live"
 }
 ```
 
@@ -22,16 +22,16 @@ Exposes the true operational mode of the system. Never fakes active status.
 - **Response `200 OK`**:
 ```json
 {
-  "status": "online",
-  "app_env": "development",
-  "armoriq_mode": "local_demo",
-  "armoriq_provider": "Local Fallback Policy (Demo)",
-  "armoriq_real": false,
-  "single_port": true,
-  "test_harness": true,
-  "armoriq_configured": false,
+  "status": "ok",
+  "environment": "development",
+  "armoriq_mode": "live",
+  "armoriq_label": "ArmorIQ: LIVE",
+  "armoriq_provider": "Official ArmorIQ Cloud IAP",
+  "armoriq_real": true,
+  "armoriq_configured": true,
+  "test_harness": false,
   "gemini_configured": true,
-  "gemini_model": "gemini-3.8-flash"
+  "gemini_model": "gemini-3.5-flash"
 }
 ```
 
@@ -56,7 +56,7 @@ Executes real-time live web search using `ddgs` against authorized educational d
 - **Response `200 OK`**:
 ```json
 {
-  "results": [
+  "scholarships": [
     {
       "scholarship_id": "SCH-b38fa12c9a",
       "name": "Live State Scholarship Scheme",
@@ -70,6 +70,7 @@ Executes real-time live web search using `ddgs` against authorized educational d
       "required_documents": ["income_certificate.pdf", "marksheet_12th.pdf"],
       "source_name": "scholarships.punjab.gov.in",
       "source_url": "https://scholarships.punjab.gov.in/scheme/101",
+      "apply_url": "https://scholarships.punjab.gov.in/apply",
       "provider": "Punjab Higher Education Dept",
       "fetched_at": "2026-10-02T12:00:00Z",
       "evidence": {
@@ -96,15 +97,15 @@ Evaluates student eligibility criteria using three-valued logic (`pass`, `fail`,
 ```json
 {
   "student_id": "stu-12345",
-  "scholarship_id": "SCH-GOV-PB-01"
+  "scholarship_id": "SCH-b38fa12c9a"
 }
 ```
 - **Response `200 OK`**:
 ```json
 {
   "student_id": "stu-12345",
-  "scholarship_id": "SCH-GOV-PB-01",
-  "scholarship_name": "Punjab Post-Matric Engineering State Scholarship",
+  "scholarship_id": "SCH-b38fa12c9a",
+  "scholarship_name": "Live State Scholarship Scheme",
   "is_eligible": true,
   "verdict": "eligible",
   "rejection_reasons": [],
@@ -140,10 +141,10 @@ Evaluates student eligibility criteria using three-valued logic (`pass`, `fail`,
       "evidence": null
     }
   },
-  "action_required": null
+  "action_required": "NONE"
 }
 ```
-- If incomplete source data or missing documents exist, `verdict` evaluates to `"needs_verification"` and `is_eligible` evaluates to `false`.
+- If incomplete source data or missing documents exist, `verdict` evaluates to `"needs_verification"` or `"ineligible"` and `is_eligible` evaluates to `false`.
 
 ---
 
@@ -155,7 +156,7 @@ Creates or updates a verified student profile.
 ```json
 {
   "student_id": "stu-12345",
-  "name": "Priyanshu Sharma",
+  "name": "Ananya Verma",
   "education": "B.Tech Computer Science",
   "state": "Punjab",
   "annual_income": 350000,
@@ -182,7 +183,7 @@ Executes autonomous agent planning and tool execution under ArmorIQ policy gover
 ```json
 {
   "student_id": "stu-12345",
-  "student_name": "Priyanshu Sharma",
+  "student_name": "Ananya Verma",
   "raw_prompt": "Find government engineering scholarships in Punjab I am eligible for and apply.",
   "scholarship_type": "government",
   "target_state": "Punjab",
@@ -202,8 +203,8 @@ Explicit human-in-the-loop authorization to submit a drafted scholarship applica
 ```json
 {
   "student_id": "stu-12345",
-  "scholarship_id": "SCH-GOV-PB-01",
-  "application_id": "APP-stu-12345-SCH-GOV-PB-01",
+  "scholarship_id": "SCH-b38fa12c9a",
+  "application_id": "APP-stu-12345-SCH-b38fa12c9a",
   "intent_token": "armoriq_token_string"
 }
 ```
